@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* The Django Ninja `HttpOAuth2` authenticator no longer sets `request.user` to `None` for an
+  access token with no user (such as one issued through the `client_credentials` grant), which
+  made any endpoint reading `request.user.is_authenticated` fail with a 500. `request.user` is now
+  an `AnonymousUser` for such tokens; the client remains identifiable through `request.auth`.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
