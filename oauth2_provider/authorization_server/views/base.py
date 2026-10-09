@@ -888,18 +888,12 @@ class AuthorizationView(BaseAuthorizationView, FormView):
                     .all()
                 )
 
-                # check past authorizations regarded the same scopes as the current one,
-                # and the same individual claims (OIDC Core 5.5), so newly requested
-                # claims are always presented to the End-User. A prompt=none request
-                # that only reaches this scan because asking is forbidden (force)
-                # must have its RFC 8707 resources covered too; auto keeps its
-                # scopes-only scan, which ADR 0001 changes behind a setting.
-                resources_checked = require_approval != "auto"
+                # Match the requested scopes, individual OIDC claims, and RFC 8707 resources.
                 for token in tokens:
                     if (
                         token.allow_scopes(scopes)
                         and requested_claims <= requested_claim_names(token.claims)
-                        and (not resources_checked or self._resources_covered(credentials, token.resource))
+                        and self._resources_covered(credentials, token.resource)
                     ):
                         uri, headers, body, status = self.create_authorization_response(
                             request=self.request,
