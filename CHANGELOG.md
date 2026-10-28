@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 ### Added
+* #1916 New `REQUEST_APPROVAL_PROMPT_MATCH_RESOURCES` setting. When `True`,
+  `approval_prompt=auto` skips consent only when a prior access token covers the
+  requested RFC 8707 resources as well as the scopes, so a grant for resource A no
+  longer auto-approves the same scopes on resource B. No resource is a distinct value,
+  not a wildcard: a token without a resource covers only a request without one, and a
+  resource-bound token does not cover a request without a resource. The scan is
+  exposed as `AccessToken.allow_resources(resources)`. It defaults to `False`, keeping
+  the scopes-only check, and is scheduled to default to `True` in 4.0; see
+  `docs/upgrade.rst`. Known limitation: tokens stand in for consent, so this can
+  re-prompt where the user did consent. A token request can bind a token to a resource
+  the authorization request did not name, or narrow the approved list (consent for
+  A and B, token for A). The next request with the original resources then shows the
+  consent page again. It never skips consent that was not given.
 * #1946 Support for Django 6.1. The PostgreSQL, MySQL and Oracle CI checks move from Django 6.0
   to 6.1, so they now cover Django 5.2 and 6.1.
 * #1902 ID Tokens can carry the `acr` claim (OpenID Connect Core 1.0 §2), reported by the new
@@ -534,11 +547,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks and then raise `UnicodeEncodeError` while the database encoded the row.
   `AllowedURIValidator` still rejects a lone surrogate in a redirect URI for the admin and
   allowed origins. A paired surrogate escape stays allowed.
-* #1916 `approval_prompt=auto` only skips consent when a prior grant covers the
-  same scopes and the same RFC 8707 resources. A token issued for one resource
-  no longer auto-approves the same scopes on a different resource, and a
-  resource-bound grant no longer auto-approves a request that names no
-  resource. Grants that name no resource still match each other, as before.
 * #1918 `AllowedURIValidator` rejects a non-numeric or out-of-range port such as
   `https://rp.example.com:abc/bye` or `:99999`. This applies to every field it validates, including
   `allowed_origins`, and to custom validators that subclass it. Redirect URI matching treats a
