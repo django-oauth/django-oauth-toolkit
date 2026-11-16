@@ -115,10 +115,18 @@ This template gets passed the following context variables:
     :class:`~oauth2_provider.models.AbstractApplication` object.
 
 - ``client_id`` - Passed in the URI, already validated.
+- ``client_id_host`` - Host (and port, when set) of ``client_id`` for an application registered
+  through `Client ID Metadata Documents <https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document>`_,
+  whose ``client_id`` is an ``https`` URL. Empty for every other application. The default template
+  says the application name is declared by the client at this host.
 - ``redirect_uri`` - Passed in the URI (optional), already validated.
 
 .. note::
     If it wasn't provided on the request, the default one has been set (see :meth:`~oauth2_provider.models.AbstractApplication.default_redirect_uri`).
+
+- ``redirect_host`` - Host (and port, when set) of ``redirect_uri`` when it is an ``http`` or ``https``
+  URI, and the full ``redirect_uri`` otherwise, for example a native application's custom scheme such
+  as ``myapp://callback``. The default template tells the user they will be sent there.
 
 - ``response_type`` - Passed in the URI, already validated.
 - ``response_mode`` - Passed in the URI (optional).
@@ -138,7 +146,21 @@ Example (this is the default page you may find on ``templates/oauth2_provider/au
         <div class="block-center">
             {% if not error %}
                 <form id="authorizationForm" method="post">
-                    <h3 class="block-center-heading">{% trans "Authorize" %} {{ application.name }}?</h3>
+                    {% if application.name %}
+                        <h3 class="block-center-heading">{% trans "Authorize" %} {{ application.name }}?</h3>
+                    {% else %}
+                        <h3 class="block-center-heading">{% trans "Authorize this application?" %}</h3>
+                    {% endif %}
+                    {% if redirect_host %}
+                        <p>{% blocktrans %}You will be sent to {{ redirect_host }}.{% endblocktrans %}</p>
+                    {% endif %}
+                    {% if client_id_host %}
+                        {% if application.name %}
+                            <p>{% blocktrans %}This name is declared by the client at {{ client_id_host }}.{% endblocktrans %}</p>
+                        {% else %}
+                            <p>{% blocktrans %}This application is declared by the client at {{ client_id_host }}.{% endblocktrans %}</p>
+                        {% endif %}
+                    {% endif %}
                     {% include "oauth2_provider/client_branding.html" %}
                     {% csrf_token %}
 

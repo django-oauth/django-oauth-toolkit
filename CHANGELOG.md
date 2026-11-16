@@ -464,6 +464,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `OAUTH_PRE_TOKEN_VALIDATION` validator no longer raises on an unknown `device_code`.
   * oauthlib 4.0.0 and earlier: unchanged. oauthlib neither sends the key nor calls the hook, and
     `TokenView` keeps checking the grant itself.
+* #1953 The consent page names the host the user will be sent to (the full URI for a custom-scheme
+  redirect such as `myapp://callback`), and, for a client registered through a Client ID Metadata
+  Document, the host that declared the client name. Both were only in hidden form fields.
 * #1891 An OpenID Connect authorization request with `prompt=none` no longer fails with HTTP 500
   on the stock `OAuth2Validator`. It did not implement oauthlib's `validate_silent_login` and
   `validate_silent_authorization` hooks, so oauthlib's `NotImplementedError` escaped from the
