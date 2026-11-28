@@ -24,6 +24,7 @@ from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
 from .utils import (
     MALFORMED_JWTS,
+    KeyLookupBeforeIssue1949Validator,
     get_basic_auth_header,
     post_form,
     spy_on,
@@ -1340,6 +1341,39 @@ class TestHybridProtectedResource(BaseTest):
         request.user = self.hy_test_user
         response = ResourceView.as_view()(request)
         self.assertEqual(response.status_code, 403)
+
+    def test_resource_access_deny_malformed_jwt_validator_override(self):
+        # The same with a validator that overrides `_get_key_for_token` with the body it had
+        # before #1949, which raises on these tokens.
+        self.oauth2_settings.OAUTH2_VALIDATOR_CLASS = KeyLookupBeforeIssue1949Validator
+        view = ResourceView.as_view()
+        for name, token in MALFORMED_JWTS.items():
+            with self.subTest(name):
+                request = self.factory.get("/fake-resource", HTTP_AUTHORIZATION="Bearer " + token)
+                request.user = self.hy_test_user
+                response = view(request)
+                self.assertEqual(response.status_code, 403)
+
+    def test_resource_access_deny_basic_credentials(self):
+        # #964: with OIDC enabled, `Authorization: Basic ...` was read as a bearer JWT and the
+        # request ended in a 500. oauthlib no longer routes it there; this keeps it that way.
+        request = self.factory.get("/fake-resource", HTTP_AUTHORIZATION="Basic YWRtaW46YWRtaW4xMjM=")
+        request.user = self.hy_test_user
+        response = ResourceView.as_view()(request)
+        self.assertEqual(response.status_code, 403)
+
+    def test_resource_access_deny_jwt_for_rs256_application_without_private_key(self):
+        # OIDC_RSA_PRIVATE_KEY unset with an RS256 application: a JWT-shaped bearer token naming
+        # it cannot be verified. It is denied, not a 500, and the misconfiguration is logged.
+        Application.objects.filter(pk=self.application.pk).update(algorithm=Application.RS256_ALGORITHM)
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = ""
+        token = unsigned_jws_for_audience(self.application.client_id)
+        request = self.factory.get("/fake-resource", HTTP_AUTHORIZATION="Bearer " + token)
+        request.user = self.hy_test_user
+        with self.assertLogs("oauth2_provider", level="ERROR") as logs:
+            response = ResourceView.as_view()(request)
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("OIDC_RSA_PRIVATE_KEY", logs.output[0])
 
 
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RO)

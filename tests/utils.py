@@ -3,6 +3,10 @@ import json
 from unittest import mock
 from urllib.parse import urlencode
 
+from jwcrypto import jws
+
+from oauth2_provider.oauth2_validators import OAuth2Validator
+
 
 #: The media type RFC 6749 section 3.2 (and the specs that reuse it) require for the
 #: request bodies of the token, revocation, introspection, device authorization and
@@ -105,3 +109,24 @@ def unsigned_jws_for_audience(client_id: str, compact: bool = True) -> str:
         return token
     protected, payload, signature = token.split(".")
     return json.dumps({"protected": protected, "payload": payload, "signature": signature})
+
+
+class KeyLookupBeforeIssue1949Validator(OAuth2Validator):
+    """
+    Overrides `_get_key_for_token` with the body it had before #1949, as a project may have.
+    It raises on a token it cannot parse and on an application without a usable key.
+    """
+
+    def _get_key_for_token(self, token):
+        unverified_token = jws.JWS()
+        unverified_token.deserialize(token)
+        claims = json.loads(unverified_token.objects["payload"].decode("utf-8"))
+        if "aud" not in claims:
+            return None
+        application = self._get_client_by_audience(claims["aud"])
+        if application:
+            return application.jwk_key
+
+
+# What RP-Initiated Logout and a protected resource may be handed instead of an ID Token.
+UNVERIFIABLE_TOKENS = {"plain_text": "Not a Valid ID Token.", **MALFORMED_JWTS}

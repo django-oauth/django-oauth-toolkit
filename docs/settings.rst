@@ -779,6 +779,12 @@ Default: ``""``
 
 The RSA private key used to sign OIDC ID tokens. If not set, OIDC is disabled.
 
+The ID Tokens of RS256 applications presented to the server are verified with this
+key too: as bearer tokens on a protected resource, and as the ``id_token_hint`` of
+RP-Initiated Logout. If it is removed, or replaced by something that is not a usable
+key, while RS256 applications exist, the server rejects those tokens and logs an
+error on the ``oauth2_provider`` logger for each one.
+
 OIDC_RSA_PRIVATE_KEYS_INACTIVE
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Default: ``[]``

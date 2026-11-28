@@ -474,7 +474,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   surrogate, for one whose `aud` is the `client_id` of an application that signs no ID Tokens (no
   algorithm, or HS256 with an empty or hashed secret: `jwk_key` raised `ImproperlyConfigured`), and
   for an `id_token_hint` in a JSON serialization of JWS, which `jwcrypto.jwt.JWT` refuses with
-  `ValueError`.
+  `ValueError`. A token whose `aud` is an RS256 application is rejected as well when
+  `OIDC_RSA_PRIVATE_KEY` is unset or is not a usable key (not a PEM private key, encrypted, or of
+  a type jwcrypto does not handle), and that misconfiguration is logged as an error on the
+  `oauth2_provider` logger. Both callers also reject the token when a subclass overrides
+  `_get_key_for_token` with a body that raises, such as the one it had before this change.
 * #1891 An OpenID Connect authorization request with `prompt=none` no longer fails with HTTP 500
   on the stock `OAuth2Validator`. It did not implement oauthlib's `validate_silent_login` and
   `validate_silent_authorization` hooks, so oauthlib's `NotImplementedError` escaped from the

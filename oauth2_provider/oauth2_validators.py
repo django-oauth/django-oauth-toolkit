@@ -110,6 +110,25 @@ RefreshToken = get_refresh_token_model()
 UserModel = get_user_model()
 
 
+def _get_key_for_unverified_token(validator: "OAuth2Validator", token: str) -> jwk.JWK | None:
+    """
+    `validator._get_key_for_token(token)` for its callers, which hand it a token nobody
+    has verified yet.
+
+    `OAuth2Validator._get_key_for_token` fails closed by itself. A subclass that overrides
+    it, for instance with the body it had before it did, may still raise on a token it
+    cannot parse or on an application without a key. The token is rejected then too,
+    instead of the request ending in an unhandled error.
+    """
+    try:
+        return validator._get_key_for_token(token)
+    except ImproperlyConfigured as exc:
+        log.error("Rejecting an ID Token, the key to verify it could not be loaded: %s", exc)
+    except (JWException, ValueError, KeyError, TypeError, RecursionError) as exc:
+        log.debug("Rejecting an ID Token that could not be parsed: %r", exc)
+    return None
+
+
 class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
     # Return the given claim only if the given scope is present.
     # Extended as needed for non-standard OIDC claims/scopes.
@@ -1568,7 +1587,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
         return True
 
     def _load_id_token(self, token: str) -> AbstractIDToken | None:
-        key = self._get_key_for_token(token)
+        key = _get_key_for_unverified_token(self, token)
         if not key:
             return None
         try:
@@ -1618,9 +1637,28 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             return None
         try:
             return application.jwk_key
-        except ImproperlyConfigured:
-            # The application signs no ID Tokens (no algorithm, or an HS256 secret that
-            # is empty or hashed), so no token naming it as `aud` can be one of ours.
+        except (ImproperlyConfigured, JWException, ValueError, TypeError) as exc:
+            # Without a key the token cannot be verified, so it is rejected either way.
+            rs256 = application.algorithm == AbstractApplication.RS256_ALGORITHM
+            if isinstance(exc, ImproperlyConfigured) and not rs256:
+                # The application signs no ID Tokens (no algorithm, or an HS256 secret that
+                # is empty or hashed), so no token naming it as `aud` can be one of ours.
+                log.debug(
+                    "Rejecting an ID Token for application %s, which signs none: %s",
+                    application.client_id,
+                    exc,
+                )
+            else:
+                # OIDC_RSA_PRIVATE_KEY is unset (ImproperlyConfigured) or is not a usable key:
+                # `jwk_from_pem` raises ValueError, TypeError for an encrypted key, or a
+                # JWException. The server is misconfigured and rejects every RS256 ID Token.
+                # Say so, or it looks like clients sending bad tokens.
+                log.error(
+                    "Rejecting an ID Token for application %s: its signing key could not be "
+                    "loaded (%s). For RS256, check OIDC_RSA_PRIVATE_KEY.",
+                    application.client_id,
+                    exc,
+                )
             return None
 
     def _get_client_by_audience(self, audience):

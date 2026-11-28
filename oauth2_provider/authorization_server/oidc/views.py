@@ -44,6 +44,7 @@ from oauth2_provider.models import (
     get_id_token_model,
     get_refresh_token_model,
 )
+from oauth2_provider.oauth2_validators import _get_key_for_unverified_token
 from oauth2_provider.settings import oauth2_settings
 
 
@@ -242,9 +243,9 @@ def _load_id_token(token: str) -> tuple[AbstractIDToken | None, dict | None]:
     IDToken = get_id_token_model()
     validator = oauth2_settings.OAUTH2_VALIDATOR_CLASS()
 
-    # `_get_key_for_token` fails closed: `None` when the token cannot be parsed or
-    # names no application with a usable key.
-    key = validator._get_key_for_token(token)
+    # Fails closed: `None` when the token cannot be parsed or names no application with a
+    # usable key, also when a subclass overrides `_get_key_for_token` with a body that raises.
+    key = _get_key_for_unverified_token(validator, token)
     if not key:
         return None, None
 
