@@ -9,6 +9,7 @@ from django.db import router
 
 from oauth2_provider.authorization_server.response_types import canonical_response_type
 from oauth2_provider.core.backends_oauthlib import JSONOAuthLibCore
+from oauth2_provider.core.utils import rsa_private_jwk_from_pem
 from oauth2_provider.settings import coerce_expires_in, oauth2_settings
 
 
@@ -566,3 +567,47 @@ def validate_userinfo_jwt_expiry_configuration(
             )
         ]
     return []
+
+
+@checks.register(checks.Tags.security)
+def validate_oidc_rsa_private_keys(
+    app_configs: Sequence[AppConfig] | None, **kwargs: Any
+) -> list[checks.CheckMessage]:
+    """
+    Report an ``OIDC_RSA_PRIVATE_KEY``, or an entry of ``OIDC_RSA_PRIVATE_KEYS_INACTIVE``,
+    that is not a usable RSA private key.
+
+    The keys are only loaded when they are needed, so without this check a bad value
+    surfaces at runtime: every RS256 ID Token fails to be issued or verified, and the
+    JWKS document is published without the key.
+    """
+    if not oauth2_settings.OIDC_ENABLED:
+        return []
+
+    def error(setting: str, reason: object) -> checks.Error:
+        return checks.Error(
+            f"OAUTH2_PROVIDER{setting} is not a usable RSA private key: {reason}.",
+            hint=(
+                "Set it to an unencrypted RSA private key in PEM format, such as the output "
+                "of `openssl genrsa -out oidc.key 4096`."
+            ),
+            id="oauth2_provider.E009",
+        )
+
+    candidates = []
+    if oauth2_settings.OIDC_RSA_PRIVATE_KEY:
+        candidates.append(("['OIDC_RSA_PRIVATE_KEY']", oauth2_settings.OIDC_RSA_PRIVATE_KEY))
+    inactive = oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE
+    messages = []
+    if isinstance(inactive, (list, tuple)):
+        candidates.extend(
+            (f"['OIDC_RSA_PRIVATE_KEYS_INACTIVE'][{index}]", pem) for index, pem in enumerate(inactive)
+        )
+    elif inactive:
+        messages.append(error("['OIDC_RSA_PRIVATE_KEYS_INACTIVE']", "it is not a list of keys"))
+    for setting, pem in candidates:
+        try:
+            rsa_private_jwk_from_pem(pem)
+        except ValueError as exc:
+            messages.append(error(setting, exc))
+    return messages
