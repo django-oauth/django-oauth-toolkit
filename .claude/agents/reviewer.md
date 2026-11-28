@@ -21,6 +21,7 @@ Read the changed code and enough of its callers and callees to understand it. Ch
 - Spec conformance, when the change touches protocol behavior (endpoints, parameters, error codes, token and claim contents, metadata, client authentication, validation rules): compare the changed behavior with the governing text in `rfcs/` (`rfcs/README.md` indexes the corpus). Search for the section and read it; do not read whole documents and do not rely on memory of the spec.
 - Compatibility: migrations (`makemigrations --check` drift, frozen import paths), swappable models, public import paths and settings that existing deployments rely on, Django version gates.
 - Coverage: new or changed behavior with no test that would fail without it (check that new tests fail on the base, on every supported Python); docs in `docs/` that now describe something else.
+- Project conventions: the author rules in `AGENTS.md` that apply to the files the change touches, and the PR template's checklist: a `CHANGELOG.md` entry for a user-relevant change, the author's name in `AUTHORS`, parameter and return annotations on a signature the change modifies, Conventional Commits, code in the right role package.
 
 Skip anything Ruff or CI already reports, and personal style preferences.
 
