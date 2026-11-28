@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from django.conf import settings
 from jwcrypto import jwk
+from jwcrypto.common import JWException
 from oauthlib.common import Request
 from oauthlib.oauth2.rfc6749.errors import InvalidGrantError, OAuth2Error
 from oauthlib.oauth2.rfc8628 import errors as rfc8628_errors
@@ -47,6 +48,29 @@ def jwk_from_pem(pem_string):
     Converting from PEM is expensive for large keys such as those using RSA.
     """
     return jwk.JWK.from_pem(pem_string.encode("utf-8"))
+
+
+def rsa_private_jwk_from_pem(pem_string: str) -> jwk.JWK:
+    """
+    The RSA private key in *pem_string*, as `OIDC_RSA_PRIVATE_KEY` and the entries of
+    `OIDC_RSA_PRIVATE_KEYS_INACTIVE` have to be.
+
+    Raises :class:`ValueError` naming the reason when it is anything else: not a string,
+    not a PEM private key, an encrypted key, a key of another type (`jwk_from_pem` accepts
+    EC and OKP keys too), or a public key. The message never includes the key.
+    """
+    try:
+        key = jwk_from_pem(pem_string)
+    except (JWException, ValueError, TypeError, AttributeError) as exc:
+        # ValueError: not a PEM private key. TypeError: the key is encrypted, or the value
+        # is not hashable. AttributeError: the value is not a string. JWException: a key
+        # type jwcrypto does not handle, such as DSA.
+        raise ValueError(f"it could not be loaded ({type(exc).__name__}: {exc})") from exc
+    if key.get("kty") != "RSA":
+        raise ValueError(f"it is a {key.get('kty')} key, not an RSA key")
+    if not key.has_private:
+        raise ValueError("it is a public key")
+    return key
 
 
 def jwk_allows_verification(key):

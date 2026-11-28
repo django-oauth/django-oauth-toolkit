@@ -796,6 +796,10 @@ This is useful for providing a smooth transition during key rotation.
 ``OIDC_RSA_PRIVATE_KEY`` can be replaced, and recently decommissioned keys
 should be retained in this inactive list.
 
+This list and ``OIDC_RSA_PRIVATE_KEY`` are checked at startup. A value that is not an
+unencrypted RSA private key in PEM format is reported as ``oauth2_provider.E009``,
+and is left out of the jwks_uri document.
+
 OIDC_JWKS_MAX_AGE_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 Default: ``3600``

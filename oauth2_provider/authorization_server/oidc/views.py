@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any
 from urllib.parse import urlparse
 
@@ -35,7 +36,7 @@ from oauth2_provider.core.exceptions import (
     OIDCError,
 )
 from oauth2_provider.core.http import OAuth2ResponseRedirect
-from oauth2_provider.core.utils import jwk_from_pem
+from oauth2_provider.core.utils import rsa_private_jwk_from_pem
 from oauth2_provider.models import (
     AbstractGrant,
     AbstractIDToken,
@@ -47,6 +48,8 @@ from oauth2_provider.models import (
 from oauth2_provider.oauth2_validators import _get_key_for_unverified_token
 from oauth2_provider.settings import oauth2_settings
 
+
+log = logging.getLogger("oauth2_provider")
 
 Application = get_application_model()
 
@@ -161,7 +164,13 @@ class JwksInfoView(OIDCOnlyMixin, View):
                 oauth2_settings.OIDC_RSA_PRIVATE_KEY,
                 *oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE,
             ]:
-                key = jwk_from_pem(pem)
+                try:
+                    key = rsa_private_jwk_from_pem(pem)
+                except ValueError as exc:
+                    # Publish the keys that can be used rather than fail the whole document.
+                    # The `oauth2_provider.E009` system check reports the same at startup.
+                    log.error("Leaving a key out of the JWKS document, %s", exc)
+                    continue
                 data = {"alg": "RS256", "use": "sig", "kid": key.thumbprint()}
                 data.update(json.loads(key.export_public()))
                 keys.append(data)

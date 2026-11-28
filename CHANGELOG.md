@@ -421,6 +421,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #1973 An `OIDC_RSA_PRIVATE_KEY`, or an entry of `OIDC_RSA_PRIVATE_KEYS_INACTIVE`, that is not
+  a usable RSA private key is reported at startup by the new `oauth2_provider.E009` system check:
+  a value that is not a PEM private key, an encrypted key, a key of another type (EC, Ed25519,
+  DSA) or a public key. Until now it only surfaced at runtime, and the JWKS endpoint answered
+  HTTP 500 for every client, or published an EC key with `alg: RS256`. The JWKS endpoint now
+  leaves such a key out, logs an error, and keeps publishing the keys that can be used.
 * #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Issuing the
   token moves the grant to the new `used` status (migration `0033`; a swapped `DeviceGrant` model
   needs a migration of its own app for the new choice), and a further poll with the same code is
