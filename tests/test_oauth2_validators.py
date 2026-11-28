@@ -1386,6 +1386,41 @@ def test_validate_jwt_bearer_token_validator_override(oauth2_settings, mocker, t
     assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
 
 
+class KeyLookupWithoutAudienceValidator(OAuth2Validator):
+    """An override that does not go by `aud`, and that raises on every token it is given."""
+
+    def _get_key_for_token(self, token):
+        raise ValueError("this lookup failed")
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_id_token_validator_override_that_raises(oauth2_settings, mocker, caplog):
+    # A token without `aud` is still handed to an override, which may go by another claim.
+    # Whatever the override raises on it rejects the token.
+    token = unsigned_jws_for_audience("ignored").split(".")
+    token[1] = "e30"  # base64url of `{}`
+    validator = KeyLookupWithoutAudienceValidator()
+    with caplog.at_level(logging.DEBUG, logger="oauth2_provider"):
+        assert validator.validate_id_token(".".join(token), ["openid"], mocker.sentinel.request) is False
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert "this lookup failed" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+@pytest.mark.parametrize("token", UNVERIFIABLE_TOKENS.values(), ids=UNVERIFIABLE_TOKENS.keys())
+def test_validator_override_is_not_given_a_token_the_database_may_refuse(oauth2_settings, mocker, token):
+    # PostgreSQL refuses a NUL in a lookup with DataError, which SQLite does not. An override
+    # is not called at all for a token that does not parse or whose `aud` cannot name an
+    # application, so that does not depend on the database.
+    validator = KeyLookupBeforeIssue1949Validator()
+    spy = mocker.spy(validator, "_get_client_by_audience")
+    assert validator.validate_id_token(token, ["openid"], mocker.sentinel.request) is False
+    spy.assert_not_called()
+
+
 @pytest.mark.django_db(databases="__all__")
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
 def test_validate_id_token_validator_override_without_private_key(
