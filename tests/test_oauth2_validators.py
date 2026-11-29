@@ -1,16 +1,20 @@
 import contextlib
 import datetime
 import json
+import logging
 import secrets
 
 import pytest
 import requests
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import dsa
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest
 from django.utils import timezone
 from jwcrypto import jwt
+from jwcrypto.common import JWException
 from oauthlib.common import Request
 from oauthlib.oauth2.rfc6749 import errors as rfc6749_errors
 
@@ -27,7 +31,13 @@ from oauth2_provider.oauth2_validators import OAuth2Validator
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
 from .common_testing import OAuth2ProviderTransactionTestCase as TransactionTestCase
-from .utils import get_basic_auth_header
+from .utils import (
+    MALFORMED_JWTS,
+    UNVERIFIABLE_TOKENS,
+    KeyLookupBeforeIssue1949Validator,
+    get_basic_auth_header,
+    unsigned_jws_for_audience,
+)
 
 
 try:
@@ -1236,6 +1246,212 @@ def test_validate_id_token_bad_token_no_aud(oauth2_settings, mocker, oidc_key):
     validator = OAuth2Validator()
     status = validator.validate_id_token(token.serialize(), ["openid"], mocker.sentinel.request)
     assert status is False
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+@pytest.mark.parametrize("token", MALFORMED_JWTS.values(), ids=MALFORMED_JWTS.keys())
+def test_validate_jwt_bearer_token_malformed(oauth2_settings, mocker, token):
+    # A malformed bearer token is an invalid token, not an unhandled error (#1949).
+    validator = OAuth2Validator()
+    assert validator._get_key_for_token(token) is None
+    assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+
+
+def test_get_key_for_token_recursion_error(mocker):
+    # How deep the JSON parser can go depends on the interpreter, and on Python 3.14 on the
+    # thread's stack size, so `payload_nested_too_deep` may parse. Raised directly so the
+    # `RecursionError` branch is covered whatever the limit. Only for the payload: jwcrypto
+    # parses the header with `json.loads` too, and wraps any error there in `InvalidJWSObject`.
+    token = unsigned_jws_for_audience("client-id")
+    payload = json.dumps({"aud": "client-id"})
+    loads = json.loads
+
+    def overflow_on_payload(document, *args, **kwargs):
+        if document == payload:
+            raise RecursionError
+        return loads(document, *args, **kwargs)
+
+    mocker.patch("oauth2_provider.oauth2_validators.json.loads", side_effect=overflow_on_payload)
+    assert OAuth2Validator()._get_key_for_token(token) is None
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+@pytest.mark.parametrize("algorithm", ["", "HS256"], ids=["no_algorithm", "hs256_hashed_secret"])
+def test_validate_jwt_bearer_token_application_without_signing_key(
+    oauth2_settings, mocker, application, algorithm, caplog
+):
+    # `aud` only has to be a client_id, which is public. When that application signs no ID
+    # Tokens, `jwk_key` raises ImproperlyConfigured: the token is invalid, not a 500 (#1949).
+    Application.objects.filter(pk=application.pk).update(algorithm=algorithm)
+    token = unsigned_jws_for_audience(application.client_id)
+    validator = OAuth2Validator()
+    with caplog.at_level(logging.DEBUG, logger="oauth2_provider"):
+        assert validator._get_key_for_token(token) is None
+        assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+    # This is how the application is set up, not a server misconfiguration: nothing above debug.
+    assert [r.levelno for r in caplog.records] == [logging.DEBUG, logging.DEBUG]
+
+
+def _private_key_pem(key, encryption) -> str:
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+    ).decode()
+
+
+def _encrypted_rsa_private_key() -> str:
+    key = serialization.load_pem_private_key(
+        presets.OIDC_SETTINGS_RW["OIDC_RSA_PRIVATE_KEY"].encode(), password=None
+    )
+    return _private_key_pem(key, serialization.BestAvailableEncryption(b"secret"))
+
+
+def _dsa_private_key() -> str:
+    return _private_key_pem(dsa.generate_private_key(1024), serialization.NoEncryption())
+
+
+# What `Application.jwk_key` raises for each: ImproperlyConfigured when the setting is unset,
+# ValueError when it is not a PEM private key, TypeError when the key is encrypted, and a
+# JWException when it is a key jwcrypto does not handle.
+UNUSABLE_RSA_PRIVATE_KEYS = {
+    "unset": lambda: "",
+    "blank": lambda: " ",
+    "not_pem": lambda: "not a pem",
+    "truncated_pem": lambda: "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----",
+    "not_a_private_key": lambda: "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----",
+    "encrypted": _encrypted_rsa_private_key,
+    "dsa": _dsa_private_key,
+}
+UNUSABLE_RSA_PRIVATE_KEY_ERRORS = {
+    "unset": ImproperlyConfigured,
+    "blank": ValueError,
+    "not_pem": ValueError,
+    "truncated_pem": ValueError,
+    "not_a_private_key": ValueError,
+    "encrypted": TypeError,
+    "dsa": JWException,
+}
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+@pytest.mark.parametrize("case", UNUSABLE_RSA_PRIVATE_KEYS)
+def test_validate_jwt_bearer_token_rs256_without_usable_private_key(
+    oauth2_settings, mocker, application, caplog, case
+):
+    # An RS256 application on a server whose OIDC_RSA_PRIVATE_KEY is unset or is not a usable
+    # key. The token cannot be verified, so it is rejected (not a 500), and the misconfiguration
+    # is logged as an error so that it does not look like clients sending bad tokens.
+    oauth2_settings.OIDC_RSA_PRIVATE_KEY = UNUSABLE_RSA_PRIVATE_KEYS[case]()
+    # The premise: this is the error the application raises for this key.
+    with pytest.raises(UNUSABLE_RSA_PRIVATE_KEY_ERRORS[case]):
+        Application.objects.get(pk=application.pk).jwk_key
+    token = unsigned_jws_for_audience(application.client_id)
+    validator = OAuth2Validator()
+    with caplog.at_level(logging.DEBUG, logger="oauth2_provider"):
+        assert validator._get_key_for_token(token) is None
+        assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 2
+    for record in errors:
+        assert application.client_id in record.getMessage()
+        assert "OIDC_RSA_PRIVATE_KEY" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_id_token_issued_before_private_key_was_removed(
+    oauth2_settings, mocker, oidc_tokens, caplog
+):
+    # How a server gets there: `Application.clean()` refuses RS256 without the key, so the key
+    # was removed after the application was registered. A genuine ID Token issued before that
+    # can no longer be verified. It is rejected and the reason is logged.
+    validator = OAuth2Validator()
+    assert validator.validate_id_token(oidc_tokens.id_token, ["openid"], mocker.sentinel.request) is True
+    oauth2_settings.OIDC_RSA_PRIVATE_KEY = ""
+    with caplog.at_level(logging.DEBUG, logger="oauth2_provider"):
+        assert validator.validate_id_token(oidc_tokens.id_token, ["openid"], mocker.sentinel.request) is False
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert "OIDC_RSA_PRIVATE_KEY" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+@pytest.mark.parametrize("token", UNVERIFIABLE_TOKENS.values(), ids=UNVERIFIABLE_TOKENS.keys())
+def test_validate_jwt_bearer_token_validator_override(oauth2_settings, mocker, token):
+    # A subclass that overrides `_get_key_for_token` with the body it had before #1949 raises
+    # on these. The token is rejected all the same, instead of the request ending in a 500.
+    validator = KeyLookupBeforeIssue1949Validator()
+    assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+
+
+class KeyLookupWithoutAudienceValidator(OAuth2Validator):
+    """An override that does not go by `aud`, and that raises on every token it is given."""
+
+    def _get_key_for_token(self, token):
+        raise ValueError("this lookup failed")
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_id_token_validator_override_that_raises(oauth2_settings, mocker, caplog):
+    # A token without `aud` is still handed to an override, which may go by another claim.
+    # Whatever the override raises on it rejects the token.
+    token = unsigned_jws_for_audience("ignored").split(".")
+    token[1] = "e30"  # base64url of `{}`
+    validator = KeyLookupWithoutAudienceValidator()
+    with caplog.at_level(logging.DEBUG, logger="oauth2_provider"):
+        assert validator.validate_id_token(".".join(token), ["openid"], mocker.sentinel.request) is False
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert "this lookup failed" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+@pytest.mark.parametrize("token", UNVERIFIABLE_TOKENS.values(), ids=UNVERIFIABLE_TOKENS.keys())
+def test_validator_override_is_not_given_a_token_the_database_may_refuse(oauth2_settings, mocker, token):
+    # PostgreSQL refuses a NUL in a lookup with DataError, which SQLite does not. An override
+    # is not called at all for a token that does not parse or whose `aud` cannot name an
+    # application, so that does not depend on the database.
+    validator = KeyLookupBeforeIssue1949Validator()
+    spy = mocker.spy(validator, "_get_client_by_audience")
+    assert validator.validate_id_token(token, ["openid"], mocker.sentinel.request) is False
+    spy.assert_not_called()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_id_token_validator_override_without_private_key(
+    oauth2_settings, mocker, application, caplog
+):
+    # The override lets `jwk_key` raise ImproperlyConfigured. Rejected, and logged as an error.
+    oauth2_settings.OIDC_RSA_PRIVATE_KEY = ""
+    token = unsigned_jws_for_audience(application.client_id)
+    validator = KeyLookupBeforeIssue1949Validator()
+    with caplog.at_level(logging.DEBUG, logger="oauth2_provider"):
+        assert validator.validate_id_token(token, ["openid"], mocker.sentinel.request) is False
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert "OIDC_RSA_PRIVATE_KEY" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_id_token_validator_override_genuine_token(oauth2_settings, mocker, oidc_tokens):
+    # The override still works for a genuine ID Token.
+    validator = KeyLookupBeforeIssue1949Validator()
+    assert validator.validate_id_token(oidc_tokens.id_token, ["openid"], mocker.sentinel.request) is True
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_id_token_json_serialization(oauth2_settings, mocker, application):
+    # The peek parses the JSON serializations of a JWS, but `jwt.JWT` raises ValueError on them.
+    token = unsigned_jws_for_audience(application.client_id, compact=False)
+    validator = OAuth2Validator()
+    assert validator._get_key_for_token(token) is not None
+    assert validator.validate_id_token(token, ["openid"], mocker.sentinel.request) is False
 
 
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)

@@ -1,3 +1,4 @@
+import logging
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -33,6 +34,12 @@ from oauth2_provider.settings import oauth2_settings
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
+from .utils import (
+    MALFORMED_JWTS,
+    UNVERIFIABLE_TOKENS,
+    KeyLookupBeforeIssue1949Validator,
+    unsigned_jws_for_audience,
+)
 
 
 @pytest.mark.usefixtures("oauth2_settings")
@@ -832,6 +839,12 @@ def test__load_id_token():
     assert _load_id_token("Not a Valid ID Token.") == (None, None)
 
 
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("token", MALFORMED_JWTS.values(), ids=MALFORMED_JWTS.keys())
+def test__load_id_token_malformed(token):
+    assert _load_id_token(token) == (None, None)
+
+
 def is_logged_in(client):
     return get_user(client).is_authenticated
 
@@ -970,6 +983,130 @@ def test_rp_initiated_logout_orphaned_id_token_missmatch_client_id(
     # `client_id` comparison was ever reached, so the status code alone cannot tell them apart.
     assert isinstance(rsp.context["error"], ClientIdMissmatch)
     assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("token", MALFORMED_JWTS.values(), ids=MALFORMED_JWTS.keys())
+def test_rp_initiated_logout_malformed_id_token_hint(logged_in_client, rp_settings, token):
+    # A malformed `id_token_hint` is an invalid ID Token (400), not an unhandled error (500) (#1949).
+    rsp = logged_in_client.get(reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": token})
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("algorithm", ["", "HS256"], ids=["no_algorithm", "hs256_hashed_secret"])
+def test_rp_initiated_logout_id_token_hint_application_without_signing_key(
+    logged_in_client, rp_settings, application, algorithm
+):
+    # An `id_token_hint` whose `aud` is the client_id of an application that signs no ID Tokens
+    # is an invalid ID Token (400), not an unhandled ImproperlyConfigured (500) (#1949).
+    get_application_model().objects.filter(pk=application.pk).update(algorithm=algorithm)
+    token = unsigned_jws_for_audience(application.client_id)
+    rsp = logged_in_client.get(reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": token})
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rp_initiated_logout_id_token_hint_json_serialization(logged_in_client, rp_settings, application):
+    # A JWS in the JSON serialization gets past the peek, then `jwt.JWT` raises ValueError (#1949).
+    token = unsigned_jws_for_audience(application.client_id, compact=False)
+    rsp = logged_in_client.get(reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": token})
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rp_initiated_logout_id_token_hint_rs256_without_private_key(
+    logged_in_client, rp_settings, application, caplog
+):
+    # OIDC_RSA_PRIVATE_KEY unset with an RS256 application: the hint cannot be verified, so it is
+    # an invalid ID Token (400, not 500), and the misconfiguration is logged as an error.
+    rp_settings.OIDC_RSA_PRIVATE_KEY = ""
+    token = unsigned_jws_for_audience(application.client_id)
+    with caplog.at_level(logging.ERROR, logger="oauth2_provider"):
+        rsp = logged_in_client.get(
+            reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": token}
+        )
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    assert is_logged_in(logged_in_client)
+    (record,) = [r for r in caplog.records if r.name == "oauth2_provider"]
+    assert application.client_id in record.getMessage()
+    assert "OIDC_RSA_PRIVATE_KEY" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rp_initiated_logout_id_token_hint_issued_before_private_key_was_removed(
+    logged_in_client, oidc_tokens, rp_settings, caplog
+):
+    # A genuine ID Token, and the key removed afterwards: the End-User is not logged out on a
+    # hint the OP can no longer verify.
+    rp_settings.OIDC_RSA_PRIVATE_KEY = ""
+    with caplog.at_level(logging.ERROR, logger="oauth2_provider"):
+        rsp = logged_in_client.get(
+            reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": oidc_tokens.id_token}
+        )
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    assert is_logged_in(logged_in_client)
+    assert any("OIDC_RSA_PRIVATE_KEY" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("token", UNVERIFIABLE_TOKENS.values(), ids=UNVERIFIABLE_TOKENS.keys())
+def test__load_id_token_validator_override(oauth2_settings, token):
+    # `OAuth2Validator._get_key_for_token` no longer raises on a token it cannot parse, but an
+    # override with the earlier body does. `_load_id_token` treats that as an invalid token.
+    oauth2_settings.OAUTH2_VALIDATOR_CLASS = KeyLookupBeforeIssue1949Validator
+    assert _load_id_token(token) == (None, None)
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("token", UNVERIFIABLE_TOKENS.values(), ids=UNVERIFIABLE_TOKENS.keys())
+def test_rp_initiated_logout_malformed_id_token_hint_validator_override(logged_in_client, rp_settings, token):
+    rp_settings.OAUTH2_VALIDATOR_CLASS = KeyLookupBeforeIssue1949Validator
+    rsp = logged_in_client.get(reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": token})
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rp_initiated_logout_id_token_hint_validator_override_without_private_key(
+    logged_in_client, rp_settings, application, caplog
+):
+    # The override lets `jwk_key` raise ImproperlyConfigured. Still 400, and still logged.
+    rp_settings.OAUTH2_VALIDATOR_CLASS = KeyLookupBeforeIssue1949Validator
+    rp_settings.OIDC_RSA_PRIVATE_KEY = ""
+    token = unsigned_jws_for_audience(application.client_id)
+    with caplog.at_level(logging.ERROR, logger="oauth2_provider"):
+        rsp = logged_in_client.get(
+            reverse("oauth2_provider:rp-initiated-logout"), data={"id_token_hint": token}
+        )
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidIDTokenError)
+    (record,) = [r for r in caplog.records if r.name == "oauth2_provider"]
+    assert "OIDC_RSA_PRIVATE_KEY" in record.getMessage()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rp_initiated_logout_get_id_token_redirect_validator_override(
+    logged_in_client, oidc_tokens, rp_settings
+):
+    # The override still works for a genuine ID Token.
+    rp_settings.OAUTH2_VALIDATOR_CLASS = KeyLookupBeforeIssue1949Validator
+    rsp = logged_in_client.get(
+        reverse("oauth2_provider:rp-initiated-logout"),
+        data={"id_token_hint": oidc_tokens.id_token, "post_logout_redirect_uri": "http://example.org"},
+    )
+    assert rsp.status_code == 302
+    assert rsp["Location"] == "http://example.org"
+    assert not is_logged_in(logged_in_client)
 
 
 @pytest.mark.django_db(databases="__all__")
