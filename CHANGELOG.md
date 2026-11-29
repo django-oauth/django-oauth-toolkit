@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+
+### Fixed
+* #1880 The Dynamic Client Registration (RFC 7591) response now includes `client_secret_expires_at`
+  (`0`, since the toolkit's client secrets do not expire) whenever it returns a `client_secret`, as
+  RFC 7591 section 3.2.1 requires, and reports `client_id_issued_at` in registration and RFC 7592
+  management responses.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and

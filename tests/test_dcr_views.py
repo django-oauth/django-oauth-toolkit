@@ -128,8 +128,12 @@ class TestDynamicClientRegistration(TestCase):
         assert response.status_code == 201
         body = response.json()
         assert body["token_endpoint_auth_method"] == "none"
+        # No secret is issued, so there is no expiry to report either.
+        assert "client_secret" not in body
+        assert "client_secret_expires_at" not in body
         app = Application.objects.get(client_id=body["client_id"])
         assert app.client_type == Application.CLIENT_PUBLIC
+        assert body["client_id_issued_at"] == int(app.created.timestamp())
 
     def test_register_confidential_client(self):
         """token_endpoint_auth_method=client_secret_basic → client_type=confidential."""
@@ -144,8 +148,11 @@ class TestDynamicClientRegistration(TestCase):
         body = response.json()
         assert body["token_endpoint_auth_method"] == "client_secret_basic"
         assert "client_secret" in body
+        # RFC 7591 section 3.2.1: REQUIRED alongside client_secret; 0 = never expires.
+        assert body["client_secret_expires_at"] == 0
         app = Application.objects.get(client_id=body["client_id"])
         assert app.client_type == Application.CLIENT_CONFIDENTIAL
+        assert body["client_id_issued_at"] == int(app.created.timestamp())
 
     def test_register_authorization_code_with_refresh_token(self):
         """[authorization_code, refresh_token] → maps cleanly, refresh_token ignored."""
@@ -462,6 +469,7 @@ class TestDynamicClientRegistrationManagement(TestCase):
         assert response.status_code == 201
         body = response.json()
         self.client_id = body["client_id"]
+        self.client_id_issued_at = body["client_id_issued_at"]
         self.registration_token = body["registration_access_token"]
         self.management_url = _management_url(self.client_id)
         self.client.logout()
@@ -476,6 +484,10 @@ class TestDynamicClientRegistrationManagement(TestCase):
         assert body["client_id"] == self.client_id
         assert body["client_name"] == "Managed App"
         assert "https://example.com/cb" in body["redirect_uris"]
+        assert body["client_id_issued_at"] == self.client_id_issued_at
+        # The secret is only returned at registration, and its expiry with it.
+        assert "client_secret" not in body
+        assert "client_secret_expires_at" not in body
 
     def test_get_missing_token_is_401(self):
         """GET without token → 401 with a WWW-Authenticate Bearer challenge (RFC 6750 §3)."""
@@ -644,6 +656,7 @@ class TestDynamicClientRegistrationManagement(TestCase):
         body = response.json()
         assert body["client_name"] == "Updated App"
         assert "https://updated.example.com/cb" in body["redirect_uris"]
+        assert body["client_id_issued_at"] == self.client_id_issued_at
         app = Application.objects.get(client_id=self.client_id)
         assert app.name == "Updated App"
 
