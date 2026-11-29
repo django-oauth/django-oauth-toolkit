@@ -464,6 +464,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `OAUTH_PRE_TOKEN_VALIDATION` validator no longer raises on an unknown `device_code`.
   * oauthlib 4.0.0 and earlier: unchanged. oauthlib neither sends the key nor calls the hook, and
     `TokenView` keeps checking the grant itself.
+* #1953 The consent page names the host the user will be sent to (the full URI for a custom-scheme
+  redirect such as `myapp://callback`), and, for a client registered through a Client ID Metadata
+  Document, the host that declared the client name. Both were only in hidden form fields.
 * #1949 A malformed bearer JWT no longer fails with HTTP 500. `OAuth2Validator._get_key_for_token`
   parsed the unverified token outside any `try`, so a token that is not a JWS, whose payload is not
   UTF-8, not a JSON object or nested too deeply to parse, or whose `aud` is not a string or a list
