@@ -27,6 +27,16 @@ def _rsa_public_pem() -> str:
     ).decode()
 
 
+# An SM2 private key (`openssl genpkey -algorithm SM2`), made for these tests only. The
+# `cryptography` package parses the PEM but does not support the curve, and says so with
+# `UnsupportedAlgorithm` rather than `ValueError`. It cannot generate one either, hence the literal.
+_SM2_PRIVATE_KEY = """-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqBHM9VAYItBG0wawIBAQQgUBAkc91Amy2BS+Tx
+iGNps5GCRqnOgOuH0SqqgGXGicShRANCAAReDOhbn/4RVXd/trmaa/rj0bd+nXOx
+Ow5zl6Lo3iw7OIPe+R1RTEnfbrcjnr6JI36/O1CkYktI0kd+E/psep4f
+-----END PRIVATE KEY-----
+"""
+
 _USABLE = presets.OIDC_SETTINGS_RW["OIDC_RSA_PRIVATE_KEY"]
 
 # The same key as it may reach the setting from a file or an environment variable.
@@ -50,6 +60,7 @@ UNUSABLE_RSA_PRIVATE_KEYS = {
     "dsa": lambda: _private_pem(dsa.generate_private_key(1024)),
     "ec": lambda: _private_pem(ec.generate_private_key(ec.SECP256R1())),
     "ed25519": lambda: _private_pem(ed25519.Ed25519PrivateKey.generate()),
+    "sm2": lambda: _SM2_PRIVATE_KEY,
     "rsa_public_key": _rsa_public_pem,
     "bytes": lambda: presets.OIDC_SETTINGS_RW["OIDC_RSA_PRIVATE_KEY"].encode(),
     "not_a_string": lambda: 12345,

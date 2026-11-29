@@ -424,9 +424,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * #1973 An `OIDC_RSA_PRIVATE_KEY`, or an entry of `OIDC_RSA_PRIVATE_KEYS_INACTIVE`, that is not
   a usable RSA private key is reported at startup by the new `oauth2_provider.E009` system check:
   a value that is not a PEM private key, an encrypted key, a key of another type (EC, Ed25519,
-  DSA) or a public key. Until now it only surfaced at runtime, and the JWKS endpoint answered
-  HTTP 500 for every client, or published an EC key with `alg: RS256`. The JWKS endpoint now
-  leaves such a key out, logs an error, and keeps publishing the keys that can be used.
+  DSA, SM2) or a public key. So is an `OIDC_RSA_PRIVATE_KEYS_INACTIVE` that is not a collection
+  of keys, such as a single key given as a string. Until now these only surfaced at runtime, and
+  the JWKS endpoint answered HTTP 500 for every client, or published an EC key with
+  `alg: RS256`. The JWKS endpoint now leaves such a key out, logs an error once per request, and
+  keeps publishing the keys that can be used, with `Cache-Control: no-store` so that a document
+  missing a configured key is not cached as the key set. `OIDC_RSA_PRIVATE_KEYS_INACTIVE = None`
+  now means no inactive keys instead of HTTP 500.
 * #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Issuing the
   token moves the grant to the new `used` status (migration `0033`; a swapped `DeviceGrant` model
   needs a migration of its own app for the new choice), and a further poll with the same code is

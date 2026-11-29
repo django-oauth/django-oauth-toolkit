@@ -9,7 +9,7 @@ from django.db import router
 
 from oauth2_provider.authorization_server.response_types import canonical_response_type
 from oauth2_provider.core.backends_oauthlib import JSONOAuthLibCore
-from oauth2_provider.core.utils import rsa_private_jwk_from_pem
+from oauth2_provider.core.utils import inactive_rsa_private_keys, rsa_private_jwk_from_pem
 from oauth2_provider.settings import coerce_expires_in, oauth2_settings
 
 
@@ -597,14 +597,21 @@ def validate_oidc_rsa_private_keys(
     candidates = []
     if oauth2_settings.OIDC_RSA_PRIVATE_KEY:
         candidates.append(("['OIDC_RSA_PRIVATE_KEY']", oauth2_settings.OIDC_RSA_PRIVATE_KEY))
-    inactive = oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE
     messages = []
-    if isinstance(inactive, (list, tuple)):
+    try:
+        inactive = inactive_rsa_private_keys(oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE)
+    except ValueError as exc:
+        messages.append(
+            checks.Error(
+                f"OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'] must be a list of keys, {exc}.",
+                hint='Put the keys in a list, even a single one: ["-----BEGIN PRIVATE KEY-----..."].',
+                id="oauth2_provider.E009",
+            )
+        )
+    else:
         candidates.extend(
             (f"['OIDC_RSA_PRIVATE_KEYS_INACTIVE'][{index}]", pem) for index, pem in enumerate(inactive)
         )
-    elif inactive:
-        messages.append(error("['OIDC_RSA_PRIVATE_KEYS_INACTIVE']", "it is not a list of keys"))
     for setting, pem in candidates:
         try:
             rsa_private_jwk_from_pem(pem)

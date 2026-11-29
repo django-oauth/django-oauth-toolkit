@@ -798,7 +798,9 @@ should be retained in this inactive list.
 
 This list and ``OIDC_RSA_PRIVATE_KEY`` are checked at startup. A value that is not an
 unencrypted RSA private key in PEM format is reported as ``oauth2_provider.E009``,
-and is left out of the jwks_uri document.
+and is left out of the jwks_uri document, which is then sent with
+``Cache-Control: no-store`` instead of being cached for ``OIDC_JWKS_MAX_AGE_SECONDS``.
+Any collection of keys is accepted; a single key must still be put in a list.
 
 OIDC_JWKS_MAX_AGE_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~

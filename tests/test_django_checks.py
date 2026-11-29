@@ -418,11 +418,36 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
                 (message,) = self._messages()
                 self.assertIn("OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'][1] is not", message.msg)
 
-    def test_inactive_keys_that_are_not_a_list_are_an_error(self):
-        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = self.oauth2_settings.OIDC_RSA_PRIVATE_KEY
+    def test_inactive_keys_in_any_collection_pass(self):
+        # The JWKS view publishes the keys of any collection, so the check accepts them too.
+        usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        for value in ([usable], (usable,), {usable}, frozenset([usable])):
+            with self.subTest(type(value).__name__):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                self.assertEqual(self._messages(), [])
+
+    def test_no_inactive_keys_passes(self):
+        # The JWKS view treats None as no inactive keys.
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = None
+        self.assertEqual(self._messages(), [])
+
+    def test_inactive_keys_that_are_not_a_collection_are_an_error(self):
+        pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEY
+        for value, type_name in ((pem, "str"), (pem.encode(), "bytes"), (12345, "int")):
+            with self.subTest(type_name):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                (message,) = self._messages()
+                self.assertEqual(
+                    message.msg,
+                    "OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'] must be a list of keys, "
+                    f"not a {type_name}.",
+                )
+                self.assertIn("in a list", message.hint)
+
+    def test_key_of_another_type_names_it(self):
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = UNUSABLE_RSA_PRIVATE_KEYS["ec"]()
         (message,) = self._messages()
-        self.assertIn("OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'] is not", message.msg)
-        self.assertIn("not a list", message.msg)
+        self.assertIn(": its key type is EC, not RSA.", message.msg)
 
     def test_every_unusable_key_is_reported(self):
         self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = "not a pem"
@@ -431,7 +456,7 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
 
     def test_the_key_is_not_in_the_message(self):
         # An encrypted key or a key of another type is still a secret.
-        for name in ("encrypted", "ec", "ed25519", "dsa"):
+        for name in ("encrypted", "ec", "ed25519", "dsa", "sm2"):
             with self.subTest(name):
                 pem = UNUSABLE_RSA_PRIVATE_KEYS[name]()
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = pem
@@ -449,6 +474,13 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
         self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = "not a pem"
         with self.assertRaisesRegex(SystemCheckError, "oauth2_provider.E009"):
             call_command("check")
+
+    def test_unusable_inactive_key_stops_migrate(self):
+        # A deployment that runs `manage.py migrate` stops before the JWKS endpoint publishes
+        # a document without the key. call_command skips system checks by default.
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = ["not a pem"]
+        with self.assertRaisesMessage(SystemCheckError, "oauth2_provider.E009"):
+            call_command("migrate", "--check", verbosity=0, skip_checks=False)
 
 
 class StoredAuthorizationRequestModelSettingCheckTestCase(TestCase):

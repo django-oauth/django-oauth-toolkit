@@ -3,6 +3,7 @@ import secrets
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from django.conf import settings
 from jwcrypto import jwk
 from jwcrypto.common import JWException
@@ -61,16 +62,35 @@ def rsa_private_jwk_from_pem(pem_string: str) -> jwk.JWK:
     """
     try:
         key = jwk_from_pem(pem_string)
-    except (JWException, ValueError, TypeError, AttributeError) as exc:
+    except (JWException, UnsupportedAlgorithm, ValueError, TypeError, AttributeError) as exc:
         # ValueError: not a PEM private key. TypeError: the key is encrypted, or the value
         # is not hashable. AttributeError: the value is not a string. JWException: a key
-        # type jwcrypto does not handle, such as DSA.
+        # type jwcrypto does not handle, such as DSA. UnsupportedAlgorithm: a key type the
+        # `cryptography` package does not handle, such as SM2.
         raise ValueError(f"it could not be loaded ({type(exc).__name__}: {exc})") from exc
     if key.get("kty") != "RSA":
-        raise ValueError(f"it is a {key.get('kty')} key, not an RSA key")
+        raise ValueError(f"its key type is {key.get('kty')}, not RSA")
     if not key.has_private:
         raise ValueError("it is a public key")
     return key
+
+
+def inactive_rsa_private_keys(value) -> list:
+    """
+    The entries of `OIDC_RSA_PRIVATE_KEYS_INACTIVE`, from any collection of keys. ``None``
+    means there are none.
+
+    Raises :class:`ValueError` when *value* is not a collection, such as a single key given
+    as a string, which would otherwise be read one character at a time.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes)):
+        raise ValueError(f"not a {type(value).__name__}")
+    try:
+        return list(value)
+    except TypeError:
+        raise ValueError(f"not a {type(value).__name__}") from None
 
 
 def jwk_allows_verification(key):
