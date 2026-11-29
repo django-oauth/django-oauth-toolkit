@@ -22,7 +22,12 @@ from oauth2_provider.core.checks import (
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
-from .rsa_keys import UNUSABLE_RSA_PRIVATE_KEYS, USABLE_RSA_PRIVATE_KEYS
+from .rsa_keys import (
+    UNUSABLE_INACTIVE_RSA_KEYS,
+    UNUSABLE_RSA_PRIVATE_KEYS,
+    USABLE_RSA_PRIVATE_KEYS,
+    rsa_public_pem,
+)
 
 
 class DjangoChecksTestCase(TestCase):
@@ -412,11 +417,30 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
 
     def test_unusable_inactive_key_is_an_error(self):
         usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
-        for name, build in UNUSABLE_RSA_PRIVATE_KEYS.items():
+        for name, build in UNUSABLE_INACTIVE_RSA_KEYS.items():
             with self.subTest(name):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = [usable, build()]
                 (message,) = self._messages()
                 self.assertIn("OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'][1] is not", message.msg)
+
+    def test_public_key_is_an_error_for_the_active_key_only(self):
+        # The active key signs ID Tokens; an inactive key is only published, so a deployment
+        # may keep just the public half of a retired key.
+        inactive = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = [rsa_public_pem(inactive)]
+        self.assertEqual(self._messages(), [])
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = rsa_public_pem()
+        (message,) = self._messages()
+        self.assertIn("OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEY'] is not a usable", message.msg)
+        self.assertIn("it is a public key", message.msg)
+
+    def test_inactive_keys_are_not_checked_without_an_active_key(self):
+        # The JWKS document only publishes the inactive keys next to an active one.
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = ""
+        for value in (["not a pem"], "not a list", None):
+            with self.subTest(value=value):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                self.assertEqual(self._messages(), [])
 
     def test_inactive_keys_in_any_collection_pass(self):
         # The JWKS view publishes the keys of any collection, so the check accepts them too.

@@ -796,11 +796,16 @@ This is useful for providing a smooth transition during key rotation.
 ``OIDC_RSA_PRIVATE_KEY`` can be replaced, and recently decommissioned keys
 should be retained in this inactive list.
 
-This list and ``OIDC_RSA_PRIVATE_KEY`` are checked at startup. A value that is not an
-unencrypted RSA private key in PEM format is reported as ``oauth2_provider.E009``,
-and is left out of the jwks_uri document, which is then sent with
-``Cache-Control: no-store`` instead of being cached for ``OIDC_JWKS_MAX_AGE_SECONDS``.
-Any collection of keys is accepted; a single key must still be put in a list.
+As these keys are only published, an entry may also be the public half of a retired
+key, in PEM format.
+
+When ``OIDC_RSA_PRIVATE_KEY`` is set, it and this list are checked at startup. An active key
+that is not an unencrypted RSA private key in PEM format, or an entry of this list that is
+not an RSA key in PEM format, is reported as ``oauth2_provider.E009``, an error that stops
+``manage.py check``, ``migrate`` and ``runserver``. If the check is skipped, the key is left
+out of the jwks_uri document, which is then sent with ``Cache-Control: no-store`` instead of
+being cached for ``OIDC_JWKS_MAX_AGE_SECONDS``. Any collection of keys is accepted; a single
+key must still be put in a list.
 
 OIDC_JWKS_MAX_AGE_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~
