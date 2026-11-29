@@ -21,6 +21,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `authorization_pending`, and an authorized grant can no longer be exchanged for tokens after its
   deadline. Backported from #1939.
 
+### Security
+* #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Before, an
+  authorized grant was never consumed, so a device could poll the token endpoint with the same
+  `device_code` and receive a new access token and refresh token on every poll until the grant
+  expired. Issuing the token now moves the grant from `authorized` to `expired`, so a further poll
+  with the same code is answered with `expired_token` and the device grant status page reports
+  "Device Expired". The grant is consumed where the token is saved
+  (`OAuth2Validator.save_bearer_token`), with one conditional update in the token's transaction, so a
+  request that fails validation does not spend the code, and of two polls racing for one code exactly
+  one gets a token (the other is answered with `invalid_grant`). `DeviceConfirmView` now writes the
+  user's decision with a conditional update on a pending grant, so a stale form post can neither
+  reverse a decision nor reopen a consumed grant. Keep the device grant model in the same database as
+  the token models, since it is consumed in the token's transaction. This release adds no migration:
+  4.x reports a redeemed grant with a dedicated `used` status (migration `0033`) and answers a reused
+  code with `invalid_grant`, whereas 3.4.x reports it as expired and answers `expired_token`.
+  Backported from #1969.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and

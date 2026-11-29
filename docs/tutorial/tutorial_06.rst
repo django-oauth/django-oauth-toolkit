@@ -126,3 +126,13 @@ However, after the user approves, the response will be 200:
         "scope": "openid",
         "refresh_token": "Go6VumurDfFAeCeKrpCKPDtElV77id"
     }
+
+Issuing the token spends the ``device_code``: the device grant moves to the ``expired`` status, and
+polling again with the same code is answered with 400 ``{"error": "expired_token"}`` (`RFC section
+3.5`_). The device keeps its session going with the ``refresh_token`` instead. The status page the
+user was redirected to after approving reports "Device Expired" once the device has redeemed its
+code, which it normally does within one polling interval.
+
+.. note:: The 3.4.x series reports a redeemed device grant as expired because a dedicated status
+    would need a database migration. The 4.x series adds a ``used`` status for it and answers a reused
+    code with ``invalid_grant``.

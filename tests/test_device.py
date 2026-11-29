@@ -7,9 +7,11 @@ import pytest
 from django import http
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import models
+from django.db import IntegrityError, models
 from django.test import RequestFactory
 from django.urls import reverse
+from oauthlib.common import Request as OauthlibRequest
+from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 
 import oauth2_provider.models
 from oauth2_provider.models import (
@@ -21,7 +23,9 @@ from oauth2_provider.models import (
     get_device_grant_model,
     get_refresh_token_model,
 )
+from oauth2_provider.oauth2_validators import OAuth2Validator
 from oauth2_provider.utils import set_oauthlib_user_to_device_request_user
+from oauth2_provider.views.device import DeviceConfirmView
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
@@ -304,6 +308,75 @@ class TestDeviceFlow(DeviceFlowBaseTestCase):
         )
         assert refresh_token.user == device.user
 
+        # -------------------------
+        # 5: The device code is spent. 3.4.x has no dedicated status for a redeemed grant,
+        #  so the grant is expired: polling again with the code is answered with
+        #  expired_token and mints no second token.
+        # -------------------------
+        device.refresh_from_db()
+        assert device.status == device.EXPIRED
+
+        reused_response = self.client.post(
+            "/o/token/",
+            data=urlencode(token_payload),
+            content_type="application/x-www-form-urlencoded",
+        )
+        assert reused_response.__getitem__("content-type") == "application/json"
+        assert reused_response.status_code == 400
+        assert reused_response.json() == {"error": "expired_token"}
+        assert AccessToken.objects.count() == 1
+        assert RefreshToken.objects.count() == 1
+
+        # The user's status page keeps working once the device has redeemed its code.
+        self.assertContains(
+            response=self.client.get(device_grant_status_url),
+            text="Device Expired",
+            count=1,
+        )
+
+    def test_token_view_does_not_issue_a_second_token_to_a_poll_that_lost_the_race(self):
+        """
+        Two polls race for the same device code: both loaded the grant while it was still
+        authorized, and the other one redeemed it first. The losing poll passes the view's
+        status check with its stale instance, but the grant is consumed with a conditional
+        update when the token is saved, so it is answered with invalid_grant and no second
+        token is issued.
+        """
+        self.oauth2_settings.OAUTH_PRE_TOKEN_VALIDATION = [set_oauthlib_user_to_device_request_user]
+        grant = DeviceModel.objects.create(
+            client_id=self.application.client_id,
+            device_code="device_code",
+            user_code="user_code",
+            scope="read",
+            expires=datetime.now(tz=timezone.utc) + timedelta(seconds=60),
+            status=DeviceModel.AUTHORIZED,
+            user=self.test_user,
+        )
+        stale_grant = DeviceModel.objects.get(pk=grant.pk)
+        # The winning poll redeemed the code in the meantime.
+        DeviceModel.objects.filter(pk=grant.pk).update(status=DeviceModel.EXPIRED)
+
+        with mock.patch.object(DeviceModel.objects, "get", return_value=stale_grant):
+            response = self.client.post(
+                "/o/token/",
+                data=urlencode(
+                    {
+                        "device_code": "device_code",
+                        "client_id": self.application.client_id,
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    }
+                ),
+                content_type="application/x-www-form-urlencoded",
+            )
+
+        assert response.status_code == 400
+        assert response["content-type"] == "application/json"
+        assert response.json() == {"error": "invalid_grant"}
+        assert not AccessToken.objects.exists()
+        assert not RefreshToken.objects.exists()
+        grant.refresh_from_db()
+        assert grant.status == DeviceModel.EXPIRED
+
     def test_device_user_code_view_get_prefills_form_from_query_param(self):
         """
         A GET to the device user-code view with ?user_code=... should render a form
@@ -490,6 +563,48 @@ class TestDeviceFlow(DeviceFlowBaseTestCase):
 
         device.refresh_from_db()
         assert device.status == DeviceModel.AUTHORIZATION_PENDING
+
+    def test_device_confirm_view_does_not_decide_a_grant_that_is_no_longer_pending(self):
+        """
+        The decision is a conditional update on a pending grant, so a stale form post (one
+        that loaded the grant while it was pending, then lost a race with another decision
+        or with the device redeeming the code) is answered with 404 and changes nothing: in
+        particular it cannot turn a redeemed (expired) grant back into an authorized one.
+        """
+        self.client.force_login(self.test_user)
+        for action, current_status in (
+            ("accept", DeviceModel.EXPIRED),
+            ("deny", DeviceModel.EXPIRED),
+            ("accept", DeviceModel.DENIED),
+            ("deny", DeviceModel.AUTHORIZED),
+        ):
+            with self.subTest(action=action, status=current_status):
+                device = DeviceModel.objects.create(
+                    client_id=self.application.client_id,
+                    device_code=f"device_code-{action}-{current_status}",
+                    user_code=f"user_code-{action}-{current_status}",
+                    scope="read",
+                    expires=datetime.now(tz=timezone.utc) + timedelta(seconds=60),
+                    status=DeviceModel.AUTHORIZATION_PENDING,
+                    user=self.test_user,
+                )
+                # The instance the view loaded while the grant was still pending ...
+                stale_device = DeviceModel.objects.get(pk=device.pk)
+                # ... and the decision (or redemption) that landed in the meantime.
+                DeviceModel.objects.filter(pk=device.pk).update(status=current_status)
+
+                with mock.patch.object(DeviceConfirmView, "get_object", return_value=stale_device):
+                    response = self.client.post(
+                        reverse(
+                            "oauth2_provider:device-confirm",
+                            kwargs={"user_code": device.user_code, "client_id": device.client_id},
+                        ),
+                        data={"action": action},
+                    )
+
+                assert response.status_code == 404
+                device.refresh_from_db()
+                assert device.status == current_status
 
     def test_device_flow_authorization_device_invalid_state_returns_form_error(self):
         """
@@ -1182,6 +1297,122 @@ class TestDeviceFlow(DeviceFlowBaseTestCase):
         assert response.json()["error"] == "invalid_client"
 
 
+class TestOAuth2ValidatorSaveBearerTokenConsumesDeviceGrant(DeviceFlowBaseTestCase):
+    """
+    OAuth2Validator.save_bearer_token spends the device code of a device code grant token
+    request by moving the grant from authorized to expired (3.4.x has no dedicated status
+    for a redeemed grant): oauthlib calls it once the request has passed validation, so a
+    request that fails validation leaves the grant authorized.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.validator = OAuth2Validator()
+
+    def create_grant(self, **kwargs) -> oauth2_provider.models.DeviceGrant:
+        fields = {
+            "client_id": self.application.client_id,
+            "device_code": "device_code",
+            "user_code": "user_code",
+            "scope": "read",
+            "expires": datetime.now(tz=timezone.utc) + timedelta(seconds=60),
+            "status": DeviceModel.AUTHORIZED,
+            "user": self.test_user,
+        }
+        fields.update(kwargs)
+        return DeviceModel.objects.create(**fields)
+
+    def token_request(self, grant_type: str, **params) -> OauthlibRequest:
+        request = OauthlibRequest(
+            "/o/token/",
+            http_method="POST",
+            body=urlencode({"grant_type": grant_type, "client_id": self.application.client_id, **params}),
+        )
+        request.client = self.application
+        request.user = self.test_user
+        request.scopes = ["read"]
+        return request
+
+    def save_token(
+        self, request: OauthlibRequest, *, refresh_token: bool = True, value: str = "token"
+    ) -> None:
+        token = {
+            "access_token": f"access_{value}",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": "read",
+        }
+        if refresh_token:
+            token["refresh_token"] = f"refresh_{value}"
+        self.validator.save_bearer_token(token, request)
+
+    def test_device_code_grant_token_consumes_the_grant(self):
+        grant = self.create_grant()
+
+        self.save_token(
+            self.token_request("urn:ietf:params:oauth:grant-type:device_code", device_code="device_code")
+        )
+
+        grant.refresh_from_db()
+        assert grant.status == DeviceModel.EXPIRED
+        assert AccessToken.objects.get(token="access_token").user == self.test_user
+        assert RefreshToken.objects.filter(token="refresh_token").exists()
+
+    def test_device_code_grant_token_is_refused_once_the_grant_is_no_longer_authorized(self):
+        """
+        The grant is consumed with one conditional update, so when two polls race for the same
+        code (both passed validation while it was still authorized) only the first gets a
+        token; the second is refused with invalid_grant and its token is rolled back.
+        """
+        for label, fields in (
+            ("already redeemed", {"status": DeviceModel.EXPIRED}),
+            ("denied", {"status": DeviceModel.DENIED}),
+            ("issued to another client", {"client_id": "another_client"}),
+        ):
+            with self.subTest(label):
+                grant = self.create_grant(device_code=label, user_code=label, **fields)
+
+                with self.assertRaises(InvalidGrantError):
+                    self.save_token(
+                        self.token_request("urn:ietf:params:oauth:grant-type:device_code", device_code=label),
+                        value=label,
+                    )
+
+                assert not AccessToken.objects.exists()
+                assert not RefreshToken.objects.exists()
+                grant.refresh_from_db()
+                assert grant.status == fields.get("status", DeviceModel.AUTHORIZED)
+
+    def test_grant_stays_authorized_when_the_token_cannot_be_saved(self):
+        """
+        The grant is consumed in the transaction that saves the token, so a failure to save
+        the token rolls the consumption back and the device can poll again.
+        """
+        grant = self.create_grant()
+
+        with (
+            mock.patch.object(OAuth2Validator, "_save_bearer_token", side_effect=IntegrityError("boom")),
+            self.assertRaises(IntegrityError),
+        ):
+            self.save_token(
+                self.token_request("urn:ietf:params:oauth:grant-type:device_code", device_code="device_code")
+            )
+
+        grant.refresh_from_db()
+        assert grant.status == DeviceModel.AUTHORIZED
+        assert not AccessToken.objects.exists()
+
+    def test_other_grant_types_leave_device_grants_alone(self):
+        grant = self.create_grant()
+
+        # Client credentials tokens come without a refresh token (RFC 6749 section 4.4.3).
+        self.save_token(self.token_request("client_credentials"), refresh_token=False)
+
+        grant.refresh_from_db()
+        assert grant.status == DeviceModel.AUTHORIZED
+        assert AccessToken.objects.filter(token="access_token").exists()
+
+
 class TestDeviceFlowWithSwappedDeviceGrantModel(DeviceFlowBaseTestCase):
     def setUp(self):
         super().setUp()
@@ -1274,6 +1505,17 @@ class TestDeviceFlowWithSwappedDeviceGrantModel(DeviceFlowBaseTestCase):
             "scope": "read write",
             "refresh_token": mock.ANY,
         }
+
+        # The swapped grant is consumed too, without a migration of the tests app.
+        assert device_model.objects.get(device_code="abc").status == device_model.EXPIRED
+        reused_response = self.client.post(
+            "/o/token/",
+            data=urlencode(token_payload),
+            content_type="application/x-www-form-urlencoded",
+        )
+        assert reused_response.status_code == 400
+        assert reused_response.json() == {"error": "expired_token"}
+        assert AccessToken.objects.count() == 1
 
     def test_invalid_user_code_returns_form_error_with_swapped_device_model(self):
         UserModel.objects.create_user(
