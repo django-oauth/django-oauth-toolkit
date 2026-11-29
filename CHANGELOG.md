@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1942 The Dynamic Client Registration endpoints (RFC 7591 `POST` and RFC 7592 `PUT`) and the CIMD
+  metadata fetcher now answer a JSON document nested deeply enough to exhaust the interpreter's
+  recursion limit with HTTP 400 `invalid_client_metadata` (respectively a `CIMDError`) instead of
+  letting the `RecursionError` escape as HTTP 500.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
