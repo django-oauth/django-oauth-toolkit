@@ -17,6 +17,7 @@ import requests
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.hashers import check_password, identify_hasher
+from django.core.exceptions import ImproperlyConfigured
 from django.db import router, transaction
 from django.db.models import F
 from django.http import HttpRequest
@@ -24,7 +25,7 @@ from django.utils import dateformat, timezone
 from django.utils.crypto import constant_time_compare
 from django.utils.timezone import make_aware
 from django.utils.translation import gettext_lazy as _
-from jwcrypto import jws, jwt
+from jwcrypto import jwk, jws, jwt
 from jwcrypto.common import JWException
 from jwcrypto.jwt import JWTExpired
 from oauthlib.common import Request as OauthlibRequest
@@ -182,6 +183,66 @@ IDToken = get_id_token_model()
 Grant = get_grant_model()
 RefreshToken = get_refresh_token_model()
 UserModel = get_user_model()
+
+
+def _peek_unverified_claims(token: str) -> dict | None:
+    """
+    The claims of a JWS nobody has verified yet, or `None` when *token* is not a JWS or its
+    payload is not a JSON object. Nothing peeked here is trusted.
+    """
+    unverified_token = jws.JWS()
+    try:
+        unverified_token.deserialize(token)
+        claims = json.loads(unverified_token.objects["payload"].decode("utf-8"))
+    except (JWException, ValueError, KeyError, UnicodeDecodeError, RecursionError):
+        # RecursionError: JSON nested deeper than the parser can follow.
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+def _is_usable_audience(audience: object) -> bool:
+    """
+    Whether an unverified `aud` claim can name an application: a string or a non-empty list
+    of strings (RFC 7519 section 4.1.3), none of which holds a NUL or a lone surrogate. A
+    JSON escape can produce both, no client_id holds either, and a database lookup can raise
+    on both (PostgreSQL refuses a NUL with `DataError`).
+    """
+    audiences = [audience] if isinstance(audience, str) else audience
+    if not isinstance(audiences, list) or not audiences:
+        return False
+    try:
+        for aud in audiences:
+            if not isinstance(aud, str) or "\x00" in aud:
+                return False
+            aud.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _get_key_for_unverified_token(validator: "OAuth2Validator", token: str) -> jwk.JWK | None:
+    """
+    `validator._get_key_for_token(token)` for its callers, which hand it a token nobody
+    has verified yet.
+
+    `OAuth2Validator._get_key_for_token` fails closed by itself. A subclass that overrides
+    it, for instance with the body it had before it did, may still raise on a token it
+    cannot parse or on an application without a key, and may hand the database an `aud` it
+    refuses. So an override is only given a token that parses and whose `aud`, when there
+    is one, can name an application, and whatever it still raises rejects the token
+    instead of ending the request in an unhandled error.
+    """
+    if type(validator)._get_key_for_token is not OAuth2Validator._get_key_for_token:
+        claims = _peek_unverified_claims(token)
+        if claims is None or ("aud" in claims and not _is_usable_audience(claims["aud"])):
+            return None
+    try:
+        return validator._get_key_for_token(token)
+    except ImproperlyConfigured as exc:
+        log.error("Rejecting an ID Token, the key to verify it could not be loaded: %s", exc)
+    except (JWException, ValueError, KeyError, TypeError, RecursionError) as exc:
+        log.debug("Rejecting an ID Token that could not be parsed: %r", exc)
+    return None
 
 
 class OAuth2Validator(RequestValidator):
@@ -1464,29 +1525,61 @@ class OAuth2Validator(RequestValidator):
         return True
 
     def _load_id_token(self, token):
-        key = self._get_key_for_token(token)
+        key = _get_key_for_unverified_token(self, token)
         if not key:
             return None
         try:
             jwt_token = jwt.JWT(key=key, jwt=token)
             claims = json.loads(jwt_token.claims)
             return IDToken.objects.get(jti=claims["jti"])
-        except (JWException, JWTExpired, IDToken.DoesNotExist):
+        except (JWException, JWTExpired, ValueError, IDToken.DoesNotExist):
+            # ValueError: `jwt.JWT` only reads the compact serialization.
             return None
 
-    def _get_key_for_token(self, token):
+    def _get_key_for_token(self, token: str) -> jwk.JWK | None:
         """
         Peek at the unvalidated token to discover who it was issued for
         and then use that to load that application and its key.
+
+        Fails closed: a token that cannot be parsed, whose claims or `aud` have the
+        wrong shape, or whose application has no usable signing key, yields `None`
+        so callers treat it as an invalid token. Nothing peeked here is trusted
+        until the signature is verified.
         """
-        unverified_token = jws.JWS()
-        unverified_token.deserialize(token)
-        claims = json.loads(unverified_token.objects["payload"].decode("utf-8"))
-        if "aud" not in claims:
+        claims = _peek_unverified_claims(token)
+        if claims is None:
             return None
-        application = self._get_client_by_audience(claims["aud"])
-        if application:
+        audience = claims.get("aud")
+        if not _is_usable_audience(audience):
+            return None
+        application = self._get_client_by_audience(audience)
+        if not application:
+            return None
+        try:
             return application.jwk_key
+        except (ImproperlyConfigured, JWException, ValueError, TypeError) as exc:
+            # Without a key the token cannot be verified, so it is rejected either way.
+            rs256 = application.algorithm == AbstractApplication.RS256_ALGORITHM
+            if isinstance(exc, ImproperlyConfigured) and not rs256:
+                # The application signs no ID Tokens (no algorithm, or an HS256 secret that
+                # is empty or hashed), so no token naming it as `aud` can be one of ours.
+                log.debug(
+                    "Rejecting an ID Token for application %s, which signs none: %s",
+                    application.client_id,
+                    exc,
+                )
+            else:
+                # OIDC_RSA_PRIVATE_KEY is unset (ImproperlyConfigured) or is not a usable key:
+                # `jwk_from_pem` raises ValueError, TypeError for an encrypted key, or a
+                # JWException. The server is misconfigured and rejects every RS256 ID Token.
+                # Say so, or it looks like clients sending bad tokens.
+                log.error(
+                    "Rejecting an ID Token for application %s: its signing key could not be "
+                    "loaded (%s). For RS256, check OIDC_RSA_PRIVATE_KEY.",
+                    application.client_id,
+                    exc,
+                )
+            return None
 
     def _get_client_by_audience(self, audience):
         """
