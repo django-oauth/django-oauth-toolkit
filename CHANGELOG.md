@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+
+### Fixed
+* The OpenID Connect discovery document (`/.well-known/openid-configuration`) now advertises
+  `registration_endpoint` when `DCR_ENABLED` is on, as the RFC 8414 metadata document already did.
+  Relying parties locate the RFC 7591 endpoint through OpenID Connect Discovery, where it is a
+  RECOMMENDED field.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and

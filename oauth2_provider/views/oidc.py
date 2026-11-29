@@ -94,6 +94,13 @@ class ConnectDiscoveryInfoView(ServerMetadataViewMixin, OIDCOnlyMixin, View):
             # RFC 8414 metadata endpoint so the two discovery documents agree.
             "client_id_metadata_document_supported": oauth2_settings.CIMD_ENABLED,
         }
+        # OpenID Connect Discovery 1.0 section 3: registration_endpoint is RECOMMENDED.
+        # Advertise it exactly as the RFC 8414 metadata does: gated on the setting,
+        # because the route stays registered while the view 404s with DCR off.
+        if oauth2_settings.DCR_ENABLED:
+            registration_url = self._get_endpoint_url(request, "dcr-register")
+            if registration_url:
+                data["registration_endpoint"] = registration_url
         if oauth2_settings.COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS:
             data["authorization_response_iss_parameter_supported"] = True
         if oauth2_settings.OIDC_RP_INITIATED_REGISTRATION_ENABLED:
