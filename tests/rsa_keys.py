@@ -14,14 +14,15 @@ def _private_pem(key, encryption=None) -> str:
     ).decode()
 
 
-def _rsa_key():
+def _rsa_key(pem=None):
     return serialization.load_pem_private_key(
-        presets.OIDC_SETTINGS_RW["OIDC_RSA_PRIVATE_KEY"].encode(), password=None
+        (pem or presets.OIDC_SETTINGS_RW["OIDC_RSA_PRIVATE_KEY"]).encode(), password=None
     )
 
 
-def _rsa_public_pem() -> str:
-    public_key = _rsa_key().public_key()
+def rsa_public_pem(pem=None) -> str:
+    """The public half of an RSA private key, the active one by default."""
+    public_key = _rsa_key(pem).public_key()
     return public_key.public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     ).decode()
@@ -44,7 +45,8 @@ USABLE_RSA_PRIVATE_KEYS = {
     "as_generated": _USABLE,
     "crlf_line_endings": _USABLE.replace("\n", "\r\n"),
     "no_final_newline": _USABLE.rstrip("\n"),
-    "surrounding_whitespace": "\n  " + _USABLE + "  \n",
+    # No spaces before the armor: `cryptography` 41 rejects them, later versions accept them.
+    "surrounding_whitespace": "\n" + _USABLE + "  \n",
 }
 
 # Built on demand: generating a key at import time would slow every test run down.
@@ -61,7 +63,12 @@ UNUSABLE_RSA_PRIVATE_KEYS = {
     "ec": lambda: _private_pem(ec.generate_private_key(ec.SECP256R1())),
     "ed25519": lambda: _private_pem(ed25519.Ed25519PrivateKey.generate()),
     "sm2": lambda: _SM2_PRIVATE_KEY,
-    "rsa_public_key": _rsa_public_pem,
+    "rsa_public_key": rsa_public_pem,
     "bytes": lambda: presets.OIDC_SETTINGS_RW["OIDC_RSA_PRIVATE_KEY"].encode(),
     "not_a_string": lambda: 12345,
+}
+
+# An inactive key is only published, never used to sign, so its public half is enough.
+UNUSABLE_INACTIVE_RSA_KEYS = {
+    name: build for name, build in UNUSABLE_RSA_PRIVATE_KEYS.items() if name != "rsa_public_key"
 }

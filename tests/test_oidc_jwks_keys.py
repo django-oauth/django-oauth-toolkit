@@ -3,7 +3,12 @@ from django.urls import reverse
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
-from .rsa_keys import UNUSABLE_RSA_PRIVATE_KEYS, USABLE_RSA_PRIVATE_KEYS
+from .rsa_keys import (
+    UNUSABLE_INACTIVE_RSA_KEYS,
+    UNUSABLE_RSA_PRIVATE_KEYS,
+    USABLE_RSA_PRIVATE_KEYS,
+    rsa_public_pem,
+)
 
 
 ACTIVE_KID = "s4a1o8mFEd1tATAIH96caMlu4hOxzBUaI2QTqbYNBHs"
@@ -58,7 +63,7 @@ class TestJwksInfoViewKeys(TestCase):
 
     def test_unusable_rsa_key_among_usable_ones(self):
         usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
-        for name, build in UNUSABLE_RSA_PRIVATE_KEYS.items():
+        for name, build in UNUSABLE_INACTIVE_RSA_KEYS.items():
             with self.subTest(name):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = [build(), usable]
                 with self.assertLogs("oauth2_provider", level="ERROR") as logs:
@@ -134,3 +139,20 @@ class TestJwksInfoViewKeys(TestCase):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = inactive
                 with self.assertLogs("oauth2_provider", level="ERROR"):
                     self.assertNotCached(self.get())
+
+    def test_inactive_key_kept_as_its_public_half(self):
+        # Published as before, with the same kid as the private key it came from.
+        inactive = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = [rsa_public_pem(inactive)]
+        with self.assertNoLogs("oauth2_provider", level="ERROR"):
+            response = self.get()
+        self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID, INACTIVE_KID])
+        self.assertCachedFor(response, self.oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS)
+
+    def test_active_key_kept_as_its_public_half(self):
+        # The server cannot sign with it, so it is left out like any unusable key.
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = rsa_public_pem()
+        with self.assertLogs("oauth2_provider", level="ERROR"):
+            response = self.get()
+        self.assertEqual([key["kid"] for key in response.json()["keys"]], [INACTIVE_KID])
+        self.assertNotCached(response)

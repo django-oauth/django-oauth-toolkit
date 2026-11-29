@@ -421,16 +421,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
-* #1973 An `OIDC_RSA_PRIVATE_KEY`, or an entry of `OIDC_RSA_PRIVATE_KEYS_INACTIVE`, that is not
-  a usable RSA private key is reported at startup by the new `oauth2_provider.E009` system check:
-  a value that is not a PEM private key, an encrypted key, a key of another type (EC, Ed25519,
-  DSA, SM2) or a public key. So is an `OIDC_RSA_PRIVATE_KEYS_INACTIVE` that is not a collection
-  of keys, such as a single key given as a string. Until now these only surfaced at runtime, and
-  the JWKS endpoint answered HTTP 500 for every client, or published an EC key with
-  `alg: RS256`. The JWKS endpoint now leaves such a key out, logs an error once per request, and
-  keeps publishing the keys that can be used, with `Cache-Control: no-store` so that a document
-  missing a configured key is not cached as the key set. `OIDC_RSA_PRIVATE_KEYS_INACTIVE = None`
-  now means no inactive keys instead of HTTP 500.
+* #1973 The new `oauth2_provider.E009` system check reports, at startup, an
+  `OIDC_RSA_PRIVATE_KEY` that is not a usable RSA private key and an entry of
+  `OIDC_RSA_PRIVATE_KEYS_INACTIVE` that is not a usable RSA key: a value that is not a PEM key,
+  an encrypted key, or a key of another type (EC, Ed25519, DSA, SM2). The active key must also
+  be private, since it signs ID Tokens; an inactive key may be the public half of a retired key.
+  It also reports an `OIDC_RSA_PRIVATE_KEYS_INACTIVE` that is not a collection of keys, such as a
+  single key given as a string. The inactive keys are checked only when `OIDC_RSA_PRIVATE_KEY`
+  is set, as the JWKS endpoint only publishes them then. E009 is an error, so a deployment with
+  such a value now stops at `manage.py check`, `migrate` and `runserver` instead of failing at
+  runtime, where the JWKS endpoint answered HTTP 500 for every client, or published an EC key
+  with `alg: RS256`. The JWKS endpoint now leaves each such key out with one error log line,
+  keeps publishing the keys that can be used, and sends that document with
+  `Cache-Control: no-store`, so it is not cached as the key set.
+  `OIDC_RSA_PRIVATE_KEYS_INACTIVE = None` now means no inactive keys instead of HTTP 500.
+  `cryptography`, already required by `jwcrypto`, is now a declared dependency.
 * #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Issuing the
   token moves the grant to the new `used` status (migration `0033`; a swapped `DeviceGrant` model
   needs a migration of its own app for the new choice), and a further poll with the same code is

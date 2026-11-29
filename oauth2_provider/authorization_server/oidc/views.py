@@ -17,6 +17,7 @@ from oauthlib.common import add_params_to_uri
 from oauth2_provider.authorization_server import client_assertions
 from oauth2_provider.authorization_server.forms import ConfirmLogoutForm
 from oauth2_provider.authorization_server.oidc import request_objects
+from oauth2_provider.authorization_server.oidc.keys import inactive_rsa_keys, rsa_jwk_from_pem
 from oauth2_provider.authorization_server.oidc.mixins import OIDCLogoutOnlyMixin, OIDCOnlyMixin
 from oauth2_provider.authorization_server.oidc.server import userinfo_signing_available
 from oauth2_provider.authorization_server.views.metadata import (
@@ -36,7 +37,6 @@ from oauth2_provider.core.exceptions import (
     OIDCError,
 )
 from oauth2_provider.core.http import OAuth2ResponseRedirect
-from oauth2_provider.core.utils import inactive_rsa_private_keys, rsa_private_jwk_from_pem
 from oauth2_provider.models import (
     AbstractGrant,
     AbstractIDToken,
@@ -165,9 +165,12 @@ class JwksInfoView(OIDCOnlyMixin, View):
         # check reports the same settings at startup.
         complete = True
         if oauth2_settings.OIDC_RSA_PRIVATE_KEY:
-            pems = [oauth2_settings.OIDC_RSA_PRIVATE_KEY]
+            # The active key signs ID Tokens; an inactive one is only published.
+            pems = [(oauth2_settings.OIDC_RSA_PRIVATE_KEY, True)]
             try:
-                pems += inactive_rsa_private_keys(oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE)
+                pems += [
+                    (pem, False) for pem in inactive_rsa_keys(oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE)
+                ]
             except ValueError as exc:
                 log.error(
                     "Leaving OIDC_RSA_PRIVATE_KEYS_INACTIVE out of the JWKS document, "
@@ -175,9 +178,9 @@ class JwksInfoView(OIDCOnlyMixin, View):
                     exc,
                 )
                 complete = False
-            for pem in pems:
+            for pem, private in pems:
                 try:
-                    key = rsa_private_jwk_from_pem(pem)
+                    key = rsa_jwk_from_pem(pem, private=private)
                 except ValueError as exc:
                     log.error("Leaving a key out of the JWKS document, %s", exc)
                     complete = False
