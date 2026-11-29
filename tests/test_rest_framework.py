@@ -26,6 +26,7 @@ from oauth2_provider.models import get_access_token_model, get_application_model
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
+from .utils import MALFORMED_JWTS, unsigned_jws_for_audience
 
 
 Application = get_application_model()
@@ -486,3 +487,40 @@ class TestOAuth2Authentication(TestCase):
         response = self.client.get("/oauth2-test/?q=73%%20of%20Arkansans", HTTP_AUTHORIZATION=auth)
         # Should respond with a 400 rather than raise a ValueError
         self.assertEqual(response.status_code, 400)
+
+
+@override_settings(ROOT_URLCONF=__name__)
+@pytest.mark.usefixtures("oauth2_settings")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+class TestOAuth2AuthenticationUnverifiableJWT(TestCase):
+    """
+    With OIDC enabled, oauthlib hands a bearer token shaped like a JWT to
+    `validate_jwt_bearer_token`. One that cannot be verified is an invalid token (401), not an
+    unhandled error (#964, #1949).
+    """
+
+    def assert_invalid_token(self, authorization):
+        response = self.client.get("/oauth2-test/", HTTP_AUTHORIZATION=authorization)
+        self.assertEqual(response.status_code, 401)
+
+    def test_malformed_jwt(self):
+        for name, token in MALFORMED_JWTS.items():
+            with self.subTest(name):
+                self.assert_invalid_token("Bearer " + token)
+
+    def test_basic_credentials_are_not_read_as_a_jwt(self):
+        # #964 was reported on this path: `Authorization: Basic ...` ended in a 500.
+        self.assert_invalid_token("Basic YWRtaW46YWRtaW4xMjM=")
+
+    def test_jwt_for_rs256_application_without_private_key(self):
+        application = Application.objects.create(
+            name="Test Application",
+            redirect_uris="http://localhost",
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            algorithm=Application.RS256_ALGORITHM,
+        )
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = ""
+        with self.assertLogs("oauth2_provider", level="ERROR") as logs:
+            self.assert_invalid_token("Bearer " + unsigned_jws_for_audience(application.client_id))
+        self.assertIn("OIDC_RSA_PRIVATE_KEY", logs.output[0])
