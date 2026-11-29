@@ -246,6 +246,19 @@ class TestDynamicClientRegistration(TestCase):
         assert response.status_code == 400
         assert response.json()["error"] == "invalid_client_metadata"
 
+    def test_register_malformed_redirect_uri_port_is_400(self):
+        """A non-numeric or out-of-range port is refused, even before a valid URI (#1918)."""
+        self.client.force_login(self.user)
+        for bad_uri in ("https://rp.example.com:abc/cb", "https://rp.example.com:99999/cb"):
+            data = {
+                "redirect_uris": [bad_uri, "https://rp.example.com/cb"],
+                "grant_types": ["authorization_code"],
+            }
+            response = _post_register(self.client, data)
+            assert response.status_code == 400, bad_uri
+            assert response.json()["error"] == "invalid_client_metadata"
+        assert Application.objects.count() == 0
+
     def test_register_invalid_json_is_400(self):
         """Non-JSON body → 400."""
         self.client.force_login(self.user)
@@ -757,6 +770,26 @@ class TestDynamicClientRegistrationManagement(TestCase):
         )
         assert response.status_code == 400
         assert response.json()["error"] == "invalid_client_metadata"
+
+    def test_put_malformed_redirect_uri_port_is_400_and_keeps_metadata(self):
+        """A rejected PUT leaves the stored metadata and registration token as they were (#1918)."""
+        update_data = {
+            "redirect_uris": ["https://rp.example.com:abc/cb", "https://rp.example.com/cb"],
+            "grant_types": ["authorization_code"],
+        }
+        response = self.client.put(
+            self.management_url,
+            data=json.dumps(update_data),
+            content_type="application/json",
+            **_bearer(self.registration_token),
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_client_metadata"
+        app = Application.objects.get(client_id=self.client_id)
+        assert app.name == "Managed App"
+        assert app.redirect_uris == "https://example.com/cb"
+        get_response = self.client.get(self.management_url, **_bearer(self.registration_token))
+        assert get_response.status_code == 200
 
     # -- DELETE --------------------------------------------------------------
 

@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1918 `AllowedURIValidator` rejects a non-numeric or out-of-range port such as
+  `https://rp.example.com:abc/bye` or `:99999`. This applies to every field it validates, including
+  `allowed_origins`, and to custom validators that subclass it. Redirect URI matching treats a
+  malformed port in a stored or requested URI as a mismatch instead of raising `ValueError`, so one
+  bad legacy entry no longer breaks the valid URIs registered beside it. RP-Initiated Logout and the
+  authorization endpoint both returned HTTP 500 for an affected client. An application already stored
+  with a malformed port now fails `clean()` on its next save, for example in the admin, so operators
+  must correct those values.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
