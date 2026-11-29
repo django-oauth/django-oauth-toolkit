@@ -616,6 +616,61 @@ Reviewing and Merging PRs
 
 PRs that are incorrectly merged may (reluctantly) be reverted by the Project Leads.
 
+Maintenance Branches and Backports
+----------------------------------
+
+Releases are normally cut from ``master``. When a fix has to reach users before the next minor
+release is ready, it is released from a maintenance branch instead.
+
+Which release lines receive fixes
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- Only the latest published minor release line receives patch releases, and only while the next
+  minor release is being developed on ``master``. For example, while 3.5 is in development, fixes
+  are backported to 3.4 and released as 3.4.x; once 3.5.0 is published, the 3.4 line stops
+  receiving patch releases.
+- A fix qualifies for a backport when it fixes a security issue, a crash (such as an HTTP 500),
+  data loss or corruption, or breakage caused by a new release of a dependency the release line
+  supports.
+- A backport must not change documented behavior, add settings or models, or add a migration,
+  unless a security fix cannot be made without one. Prefer the narrowest change that fixes the
+  bug, even when ``master`` fixed it as part of a larger change.
+- Older release lines receive security fixes only, case by case, as described in the
+  `security policy <https://github.com/django-oauth/django-oauth-toolkit/blob/master/.github/SECURITY.md>`_.
+
+Creating a maintenance branch
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A maintenance branch is named after its release line with an ``.x`` suffix, such as ``3.4.x``. It
+is created when the first backport is needed, from the point the maintainers choose, normally the
+tag of the latest release in that line:
+
+.. code-block:: bash
+
+    git fetch origin --tags
+    git switch -c 3.4.x 3.4.1
+    git push -u origin 3.4.x
+
+Maintenance branches are protected by the same repository ruleset as ``master``, so they take
+changes only through reviewed pull requests with passing CI. Do not push to them directly.
+
+Backporting a fix
+^^^^^^^^^^^^^^^^^
+
+- Land the fix on ``master`` first, unless the bug exists only on the maintenance branch.
+- Open a separate pull request against the maintenance branch for each backported fix, from a
+  branch created off that maintenance branch. Start its title with the release line, for example
+  ``[3.4.x] fix(device): check device grant expiry when polling``, and link the ``master`` pull
+  request it backports.
+- Use ``git cherry-pick -x <commit>`` when the change applies cleanly, so the commit records its
+  origin. When it does not (for example, because code moved after the release), port it by hand,
+  keep the tests, and say in the pull request what differs from ``master`` and why.
+- Add the entry to the ``## [unreleased]`` section of the maintenance branch's
+  :file:`CHANGELOG.md`, describing the behavior of that release line.
+- Release from the maintenance branch as described in `Publishing a Release`_, with the release
+  PR targeting the maintenance branch and the tag created on it. Then add the patch release's
+  CHANGELOG section to ``master`` as well, so ``master``'s CHANGELOG lists every published release.
+
 End to End Testing
 ------------------
 
