@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1843 Refresh-token rotation no longer fails on Oracle, or any backend where `select_for_update()`
+  cannot be combined with `LIMIT`, with `NotSupportedError: LIMIT/OFFSET is not supported with
+  select_for_update on this database backend`. The previous access token is now looked up with
+  `.get()` instead of `.filter(...).first()`; `source_refresh_token` is a `OneToOneField`, so the
+  lookup matches at most one row either way.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
