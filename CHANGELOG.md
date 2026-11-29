@@ -13,6 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+
+### Fixed
+* #1846 The `iss` authorization-response parameter (RFC 9207, gated by
+  `COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS`) is now added to error redirects as well as
+  successful ones. RFC 9207 §2 requires it on every authorization response, but it was only
+  ever added on the success path in `create_authorization_response`; an error redirect (e.g.
+  the resource owner denying access) built its `Location` header directly in
+  `OAuthLibMixin.error_response` with no `iss` injection at all. The `prompt=none`
+  `login_required` error redirect (OIDC Core §3.1.2.6), built separately in
+  `AuthorizationView.handle_no_permission`, now carries `iss` as well (#1863). Note that
+  OIDC Core §3.1.2.6 says error responses "SHOULD NOT" carry parameters beyond `error` and
+  `state`; RFC 9207's later, specific MUST — advertised through
+  `authorization_response_iss_parameter_supported` and opted into via this setting — is why
+  `iss` is added regardless.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
