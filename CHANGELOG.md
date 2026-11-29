@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1919 Dynamic Client Registration rejects a lone Unicode surrogate while parsing the
+  metadata, on POST and on RFC 7592 PUT, with HTTP 400 `invalid_client_metadata`. A rejected
+  PUT leaves the stored URIs in place. `client_name` and `redirect_uris` used to pass their own
+  checks and then raise `UnicodeEncodeError` while the database encoded the row.
+  `AllowedURIValidator` also rejects a lone surrogate in a redirect URI, for the admin and
+  allowed origins. A paired surrogate escape stays allowed.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and

@@ -246,6 +246,98 @@ class TestDynamicClientRegistration(TestCase):
         assert response.status_code == 400
         assert response.json()["error"] == "invalid_client_metadata"
 
+    def test_register_lone_surrogate_redirect_uri_is_400(self):
+        """A lone Unicode surrogate is invalid metadata, not an HTTP 500 from the database (#1919)."""
+        self.client.force_login(self.user)
+        # Literal JSON escape \\ud800. json.dumps would not emit a lone surrogate.
+        body = '{"redirect_uris":["https://rp.example.com/cb\\ud800"],"grant_types":["authorization_code"]}'
+        response = self.client.post(
+            _register_url(),
+            data=body,
+            content_type="application/json",
+        )
+        assert response.status_code == 400
+        payload = response.json()
+        assert payload["error"] == "invalid_client_metadata"
+        assert payload["error_description"] == "Client metadata contains a lone Unicode surrogate"
+        assert "\ud800" not in payload["error_description"]
+        assert Application.objects.count() == 0
+
+    def test_register_lone_surrogate_client_name_is_400(self):
+        """client_name has no URI validator, so a lone surrogate must still be invalid metadata (#1919)."""
+        self.client.force_login(self.user)
+        # Literal JSON escape \\ud800. json.dumps would not emit a lone surrogate.
+        body = (
+            '{"redirect_uris":["https://rp.example.com/cb"],'
+            '"grant_types":["authorization_code"],'
+            '"client_name":"Acme\\ud800"}'
+        )
+        response = self.client.post(
+            _register_url(),
+            data=body,
+            content_type="application/json",
+        )
+        assert response.status_code == 400
+        payload = response.json()
+        assert payload["error"] == "invalid_client_metadata"
+        assert payload["error_description"] == "Client metadata contains a lone Unicode surrogate"
+        assert "\ud800" not in payload["error_description"]
+        assert Application.objects.count() == 0
+
+    def test_register_low_surrogate_redirect_uri_is_400(self):
+        """A low surrogate in redirect_uris is invalid metadata, not an HTTP 500 (#1919)."""
+        self.client.force_login(self.user)
+        body = '{"redirect_uris":["https://rp.example.com/cb\\udc00"],"grant_types":["authorization_code"]}'
+        response = self.client.post(
+            _register_url(),
+            data=body,
+            content_type="application/json",
+        )
+        assert response.status_code == 400
+        payload = response.json()
+        assert payload["error"] == "invalid_client_metadata"
+        assert payload["error_description"] == "Client metadata contains a lone Unicode surrogate"
+        assert "\udc00" not in payload["error_description"]
+        assert Application.objects.count() == 0
+
+    def test_register_paired_surrogate_escape_is_allowed(self):
+        """A paired JSON escape is one character by parse time and still registers (#1919)."""
+        self.client.force_login(self.user)
+        body = (
+            '{"redirect_uris":["https://rp.example.com/cb\\ud83d\\ude00"],'
+            '"grant_types":["authorization_code"],'
+            '"client_name":"Acme\\ud83d\\ude00"}'
+        )
+        response = self.client.post(
+            _register_url(),
+            data=body,
+            content_type="application/json",
+        )
+        assert response.status_code == 201
+        payload = response.json()
+        assert payload["redirect_uris"] == ["https://rp.example.com/cb\U0001f600"]
+        assert payload["client_name"] == "Acme\U0001f600"
+        app = Application.objects.get(client_id=payload["client_id"])
+        assert app.redirect_uris == "https://rp.example.com/cb\U0001f600"
+        assert app.name == "Acme\U0001f600"
+
+    def test_register_lone_surrogate_json_key_is_400(self):
+        """A lone surrogate in a JSON name is part of the document and is rejected (#1919)."""
+        self.client.force_login(self.user)
+        body = (
+            '{"\\ud800":"x",'
+            '"redirect_uris":["https://rp.example.com/cb"],'
+            '"grant_types":["authorization_code"]}'
+        )
+        response = self.client.post(
+            _register_url(),
+            data=body,
+            content_type="application/json",
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_client_metadata"
+        assert Application.objects.count() == 0
+
     def test_register_invalid_json_is_400(self):
         """Non-JSON body → 400."""
         self.client.force_login(self.user)
@@ -757,6 +849,66 @@ class TestDynamicClientRegistrationManagement(TestCase):
         )
         assert response.status_code == 400
         assert response.json()["error"] == "invalid_client_metadata"
+
+    def test_put_lone_surrogate_keeps_stored_redirect_uris(self):
+        """RFC 7592 PUT with a lone surrogate is 400 and does not replace stored URIs (#1919)."""
+        self.client.force_login(self.user)
+        response = _post_register(
+            self.client,
+            {
+                "redirect_uris": ["https://rp.example.com/cb"],
+                "grant_types": ["authorization_code"],
+                "client_name": "Kept",
+            },
+        )
+        assert response.status_code == 201
+        registered = response.json()
+        self.client.logout()
+        # The surrogate is in client_name, which the redirect validator never sees.
+        # The body also tries to replace the redirect URI; a 400 must keep the stored one.
+        bad = (
+            '{"redirect_uris":["https://evil.example/cb"],'
+            '"grant_types":["authorization_code"],'
+            '"client_name":"Hijacked\\ud800"}'
+        )
+        response = self.client.put(
+            _management_url(registered["client_id"]),
+            data=bad,
+            content_type="application/json",
+            **_bearer(registered["registration_access_token"]),
+        )
+        assert response.status_code == 400
+        payload = response.json()
+        assert payload["error"] == "invalid_client_metadata"
+        assert payload["error_description"] == "Client metadata contains a lone Unicode surrogate"
+        app = Application.objects.get(client_id=registered["client_id"])
+        assert app.redirect_uris == "https://rp.example.com/cb"
+        assert app.name == "Kept"
+
+    def test_put_lone_surrogate_redirect_uri_keeps_stored_uri(self):
+        """Replacing a stored redirect URI with a lone surrogate is 400 and keeps the old one (#1919)."""
+        self.client.force_login(self.user)
+        response = _post_register(
+            self.client,
+            {
+                "redirect_uris": ["https://rp.example.com/cb"],
+                "grant_types": ["authorization_code"],
+            },
+        )
+        assert response.status_code == 201
+        registered = response.json()
+        self.client.logout()
+        bad = '{"redirect_uris":["https://rp.example.com/cb\\ud800"],"grant_types":["authorization_code"]}'
+        response = self.client.put(
+            _management_url(registered["client_id"]),
+            data=bad,
+            content_type="application/json",
+            **_bearer(registered["registration_access_token"]),
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_client_metadata"
+        app = Application.objects.get(client_id=registered["client_id"])
+        assert app.redirect_uris == "https://rp.example.com/cb"
 
     # -- DELETE --------------------------------------------------------------
 
