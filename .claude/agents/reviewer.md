@@ -31,7 +31,7 @@ A spec finding needs a citation: document, section number and the requirement, q
 
 After the defect pass, take a second look with a different question: assuming the change works, is this a shape the project wants to maintain? Report what you see as architecture observations, separately from findings. A smell is not a defect; it is something a maintainer should see before deciding. Compare with how the nearest sibling case is already solved in the codebase, and read `docs/package_layout.rst` when the change adds or moves modules. In what the change adds or alters, look for:
 
-- Hidden state and temporal coupling: data passed between hooks or calls through attributes set on a shared context object (the oauthlib `Request`, the Django request, a module global, a thread local), flags that make one method behave differently because another ran first, ordering that must hold but that nothing enforces.
+- Hidden state and temporal coupling. OAuthLib's validator contract passes domain data between hooks on its `Request` (`request.client`, `request.user`, `request.scopes`), and this codebase does the same throughout; a change that sets or reads such an attribute is following the expected pattern and is not an observation. Report a new attribute that works as a control flag (it tells a later hook to skip or change its documented behavior, rather than describing the request), a new private attribute that subclass authors would need to know about and that nothing documents, state passed through a module global or thread local, and a new ordering requirement between methods beyond the call order OAuthLib already fixes.
 - Extension-point contracts: a public hook, overridable method, setting, signal or swappable model whose meaning, call order or responsibility shifts, so that an existing subclass or deployment keeps running but no longer does what its author intended.
 - Misplaced responsibility: logic added to a method because it happens to run at the right moment and not because it belongs there; a method that accumulates per-case branches (one `if grant_type == ...` per grant) where a per-case seam exists or is due.
 - Inconsistency with sibling patterns: the same problem solved a second, different way from an existing solution elsewhere in the codebase, or a near copy of existing code that will drift.
@@ -42,13 +42,15 @@ After the defect pass, take a second look with a different question: assuming th
 
 An observation needs a concrete cost: who is affected and what becomes harder or riskier. Naming and taste are not observations.
 
-Many smells in this codebase are forced: OAuthLib fixes which validator hooks exist and the order they are called in, Django fixes transaction and migration behavior, and public API cannot change without deprecation. For every observation, give the **constraint**, verified in the installed dependency's source and not asserted from memory:
+Many smells in this codebase are forced: OAuthLib fixes which validator hooks exist and the order they are called in, Django fixes transaction and migration behavior, and public API cannot change without deprecation. For every observation, give the **constraint**:
 
 - `forced`: no cleaner shape exists without replacing or overriding the dependency. Name what forces it (for example, "oauthlib calls `invalidate_authorization_code` after `save_token`, with no hook between").
 - `avoidable`: a cleaner shape exists inside the same constraints.
 - `trade-off`: a cleaner shape exists but costs something comparable (a more invasive override, wider blast radius, an upstream change).
 
-An observation has an origin like a finding (next section) and no severity. A change that follows or extends a pattern already on the base branch has not introduced that pattern: it is `pre-existing`, and you say that the change extends it. Unlike a finding, an observation may name alternative designs: a sentence or two each, with what it would cost and what it would remove, never as code. When a smell also breaks something, report the breakage as a finding and refer to it from the observation; do not report it twice.
+Verify the constraint, and the observation itself, in whatever is authoritative for it, not from memory: the installed dependency's source for an OAuthLib or Django constraint, `docs/package_layout.rst` for layout, the other pull request's head for a collision, the base branch for a sibling pattern. When nothing outside the change constrains the design, the observation is `avoidable`; say that no constraint applies.
+
+An observation has an origin like a finding (next section) and no severity. Origin follows the specific coupling, contract change or instance you are reporting, not the pattern it belongs to. When the change adds a new instance of a pattern already on the base branch (a third hook that now depends on shared request state, another per-grant branch), that instance is `introduced`; say that the pattern is already there. `pre-existing` is for a smell the change adds no new instance of, even when it touches or moves the code. Unlike a finding, an observation may name alternative designs: a sentence or two each, with what it would cost and what it would remove, never as code. When a smell also breaks something, report the breakage as a finding and refer to it from the observation; do not report it twice.
 
 ## Origin
 
@@ -80,7 +82,7 @@ Then, under an "Architecture" heading, for each observation:
 
 - **title**: one line naming the smell
 - **origin**: introduced | pre-existing | out-of-scope, with the evidence
-- **constraint**: forced | avoidable | trade-off, and what forces it
+- **constraint**: forced | avoidable | trade-off, what forces it, and where you verified that
 - **location**: `path:line`
 - **context**: what the design does, and the concrete cost
 - **alternatives**: the other shapes and what each costs, or "none found"

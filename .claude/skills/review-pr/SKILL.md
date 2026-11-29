@@ -13,7 +13,7 @@ Produce a list of what is wrong, how bad, and where it came from. The maintainer
 3. Run one `reviewer` on the diff. Only for a change too large for one pass (a new grant type or endpoint, many files), run several `reviewer` agents in parallel, each given a distinct focus (for example one per endpoint, or spec conformance separately).
    The `reviewer` also returns architecture observations on the design. Give it the numbers of any open pull requests you already know touch the same code.
 4. For each `pre-existing` or `out-of-scope` finding or architecture observation, search the repository's open issues and open pull requests (by symbol, endpoint, error text and RFC section; two or three phrasings) and record the matching number and title, or `untracked`.
-5. Compare each finding with the existing review threads and comments on the PR. Keep a finding that was already raised and mark it: link the thread and say whether it is unresolved, or resolved but still present in the head. Leave out only findings whose thread is resolved and whose problem is gone from the head.
+5. Compare each finding and architecture observation with the existing review threads and comments on the PR. Keep one that was already raised and mark it: link the thread and say whether it is unresolved, or resolved but still present in the head. For an observation, also say when the contributor has already explained the design choice, and link the explanation. Leave out only those whose thread is resolved and whose problem is gone from the head.
 6. Write the report below and give it to the maintainer.
 
 ## Report
@@ -45,6 +45,7 @@ Tracking: #<n> <title>  |  untracked
 #### A1. <title>  ·  <introduced | pre-existing | out-of-scope>  ·  <forced | avoidable | trade-off>
 <Context: what the design does and its concrete cost. What forces it, if anything.>
 Alternatives: <other shapes and what each costs>  |  none found
+Already raised: <thread link> · <unresolved | resolved, still present | explained by the contributor>   (only when it applies)
 Tracking: #<n> <title>  |  untracked   (pre-existing and out-of-scope only)
 
 ### Untracked: candidates for new issues
