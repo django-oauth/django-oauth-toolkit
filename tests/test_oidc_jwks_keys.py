@@ -18,10 +18,22 @@ class TestJwksInfoViewKeys(TestCase):
     `OIDC_RSA_PRIVATE_KEYS_INACTIVE` can be given.
     """
 
-    def get_keys(self):
+    def get(self):
         response = self.client.get(reverse("oauth2_provider:jwks-info"))
         self.assertEqual(response.status_code, 200)
-        return response.json()["keys"]
+        return response
+
+    def get_keys(self):
+        return self.get().json()["keys"]
+
+    def assertCachedFor(self, response, seconds):
+        self.assertEqual(
+            response["Cache-Control"],
+            f"public, max-age={seconds}, stale-while-revalidate={seconds}, stale-if-error={seconds}",
+        )
+
+    def assertNotCached(self, response):
+        self.assertEqual(response["Cache-Control"], "no-store")
 
     def test_usable_rsa_key_however_it_is_wrapped(self):
         self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = []
@@ -60,7 +72,7 @@ class TestJwksInfoViewKeys(TestCase):
     def test_the_key_is_not_in_the_log(self):
         # An encrypted key or a key of another type is still a secret.
         self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = []
-        for name in ("encrypted", "ec", "ed25519", "dsa"):
+        for name in ("encrypted", "ec", "ed25519", "dsa", "sm2"):
             with self.subTest(name):
                 pem = UNUSABLE_RSA_PRIVATE_KEYS[name]()
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = pem
@@ -72,3 +84,53 @@ class TestJwksInfoViewKeys(TestCase):
     def test_only_public_members_are_published(self):
         for key in self.get_keys():
             self.assertEqual(sorted(key), ["alg", "e", "kid", "kty", "n", "use"])
+
+    def test_inactive_keys_in_any_collection(self):
+        usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        for value in ((usable,), {usable}, frozenset([usable])):
+            with self.subTest(type(value).__name__):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                with self.assertNoLogs("oauth2_provider", level="ERROR"):
+                    keys = self.get_keys()
+                self.assertEqual([key["kid"] for key in keys], [ACTIVE_KID, INACTIVE_KID])
+
+    def test_no_inactive_keys(self):
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = None
+        with self.assertNoLogs("oauth2_provider", level="ERROR"):
+            response = self.get()
+        self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
+        self.assertCachedFor(response, self.oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS)
+
+    def test_inactive_keys_that_are_not_a_collection(self):
+        # A single PEM string would otherwise be read one character at a time, logging an
+        # error for each of them on every request.
+        pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        for value in (pem, pem.encode(), 12345):
+            with self.subTest(type(value).__name__):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                with self.assertLogs("oauth2_provider", level="ERROR") as logs:
+                    response = self.get()
+                self.assertEqual(len(logs.output), 1)
+                self.assertNotIn(pem.splitlines()[1], logs.output[0])
+                self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
+                self.assertNotCached(response)
+
+    def test_a_complete_document_is_cached(self):
+        response = self.get()
+        self.assertEqual(len(response.json()["keys"]), 2)
+        self.assertCachedFor(response, self.oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS)
+
+    def test_a_document_missing_a_configured_key_is_not_cached(self):
+        # A relying party that cached it would stop verifying ID Tokens signed with the missing
+        # key until the document expires, even after the setting is fixed.
+        usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        for active, inactive in (
+            ("not a pem", [usable]),  # the active key is missing
+            (usable, ["not a pem"]),  # an inactive key is missing
+            ("not a pem", []),  # the document is empty
+        ):
+            with self.subTest(active=active[:9], inactive=[pem[:9] for pem in inactive]):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = active
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = inactive
+                with self.assertLogs("oauth2_provider", level="ERROR"):
+                    self.assertNotCached(self.get())

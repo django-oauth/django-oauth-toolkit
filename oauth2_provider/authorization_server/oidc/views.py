@@ -36,7 +36,7 @@ from oauth2_provider.core.exceptions import (
     OIDCError,
 )
 from oauth2_provider.core.http import OAuth2ResponseRedirect
-from oauth2_provider.core.utils import rsa_private_jwk_from_pem
+from oauth2_provider.core.utils import inactive_rsa_private_keys, rsa_private_jwk_from_pem
 from oauth2_provider.models import (
     AbstractGrant,
     AbstractIDToken,
@@ -159,29 +159,43 @@ class JwksInfoView(OIDCOnlyMixin, View):
 
     def get(self, request, *args, **kwargs):
         keys = []
+        # Publish the keys that can be used rather than fail the whole document, but do not
+        # let it be cached as the key set: a relying party would stop verifying ID Tokens
+        # signed with a missing key until it expires. The `oauth2_provider.E009` system
+        # check reports the same settings at startup.
+        complete = True
         if oauth2_settings.OIDC_RSA_PRIVATE_KEY:
-            for pem in [
-                oauth2_settings.OIDC_RSA_PRIVATE_KEY,
-                *oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE,
-            ]:
+            pems = [oauth2_settings.OIDC_RSA_PRIVATE_KEY]
+            try:
+                pems += inactive_rsa_private_keys(oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE)
+            except ValueError as exc:
+                log.error(
+                    "Leaving OIDC_RSA_PRIVATE_KEYS_INACTIVE out of the JWKS document, "
+                    "it must be a list of keys, %s",
+                    exc,
+                )
+                complete = False
+            for pem in pems:
                 try:
                     key = rsa_private_jwk_from_pem(pem)
                 except ValueError as exc:
-                    # Publish the keys that can be used rather than fail the whole document.
-                    # The `oauth2_provider.E009` system check reports the same at startup.
                     log.error("Leaving a key out of the JWKS document, %s", exc)
+                    complete = False
                     continue
                 data = {"alg": "RS256", "use": "sig", "kid": key.thumbprint()}
                 data.update(json.loads(key.export_public()))
                 keys.append(data)
         response = JsonResponse({"keys": keys})
         response["Access-Control-Allow-Origin"] = "*"
-        response["Cache-Control"] = (
-            "public, "
-            + f"max-age={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
-            + f"stale-while-revalidate={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
-            + f"stale-if-error={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}"
-        )
+        if complete:
+            response["Cache-Control"] = (
+                "public, "
+                + f"max-age={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
+                + f"stale-while-revalidate={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
+                + f"stale-if-error={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}"
+            )
+        else:
+            response["Cache-Control"] = "no-store"
         return response
 
 
