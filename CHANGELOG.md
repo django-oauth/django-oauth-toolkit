@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1861 The OIDC UserInfo endpoint now accepts access tokens bound to this server with an
+  RFC 8707 `resource` indicator. `create_userinfo_response` passed the relative request path to
+  oauthlib, so the audience check could never match an absolute resource URI and every
+  resource-bound token got a 401 at UserInfo while the same token was accepted by protected views.
+  The URI is now made absolute, as `verify_request` already does.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
