@@ -14,6 +14,15 @@ from .exceptions import FatalClientError, OAuthToolkitError
 from .settings import oauth2_settings
 
 
+#: Name of the attribute :meth:`OAuthLibCore.authenticate_client` sets on the Django
+#: ``HttpRequest`` to record the client it authenticated: the application when
+#: authentication succeeded, ``None`` otherwise. The token introspection endpoint reads
+#: it to require a confidential client (RFC 7662 section 4). Private: a backend reports
+#: the client by calling ``OAuthLibCore.authenticate_client()``, never by setting this
+#: attribute itself.
+_AUTHENTICATED_CLIENT_ATTRIBUTE = "_oauth2_provider_authenticated_client"
+
+
 def _add_iss_to_redirect(uri, issuer):
     """
     Append the RFC 9207 ``iss`` parameter to an authorization-response redirect URI.
@@ -278,14 +287,21 @@ class OAuthLibCore:
         valid, r = self.server.verify_request(uri, http_method, body, headers, scopes=scopes)
         return valid, r
 
-    def authenticate_client(self, request):
+    def authenticate_client(self, request: HttpRequest) -> bool:
         """Wrapper to call  `authenticate_client` on `server_class` instance.
+
+        It also records the outcome on *request*, under
+        :data:`_AUTHENTICATED_CLIENT_ATTRIBUTE`: the authenticated client when the
+        validator accepted it, ``None`` otherwise.
 
         :param request: The current django.http.HttpRequest object
         """
         uri, http_method, body, headers = self._extract_params(request)
         oauth_request = OauthlibRequest(uri, http_method, body, headers)
-        return self.server.request_validator.authenticate_client(oauth_request)
+        valid = self.server.request_validator.authenticate_client(oauth_request)
+        client = getattr(oauth_request, "client", None) if valid else None
+        setattr(request, _AUTHENTICATED_CLIENT_ATTRIBUTE, client)
+        return valid
 
 
 class JSONOAuthLibCore(OAuthLibCore):

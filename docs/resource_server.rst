@@ -9,8 +9,10 @@ As well the Django OAuth Toolkit allows to verify access tokens by the use of an
 Setup the Authentication Server
 -------------------------------
 Setup the :term:`Authorization Server` as described in the :doc:`tutorial/tutorial`.
-Create a OAuth2 access token for the :term:`Resource Server` and add the
-``introspection``-Scope to the settings.
+Register a confidential application for the :term:`Resource Server`. The resource server can then
+authenticate to the introspection endpoint as that client, or use an OAuth2 access token that
+carries the ``introspection`` scope (see :ref:`introspection-authorization`); for the latter, add
+the ``introspection``-Scope to the settings.
 
 .. code-block:: python
 
@@ -51,6 +53,44 @@ Example Response::
 The ``aud`` field (audience) is included when the token has resource binding per RFC 8707.
 Tokens without resource restrictions will not include this field.
 
+.. _introspection-authorization:
+
+Who may introspect
+~~~~~~~~~~~~~~~~~~
+To prevent token scanning,
+`RFC 7662 section 2.1 <https://rfc-editor.org/rfc/rfc7662.html#section-2.1>`_ requires some form of
+authorization to call the introspection endpoint, such as client authentication or a separate
+access token, and `section 4 <https://rfc-editor.org/rfc/rfc7662.html#section-4>`_ requires the
+authorization server to authenticate the protected resources that call it. Django OAuth Toolkit
+accepts either:
+
+* **Client authentication** (HTTP Basic, or ``client_id``/``client_secret`` in the body): the
+  authenticated application must be a confidential client. A public client is refused even when
+  it has a secret: it cannot keep credentials confidential
+  (`RFC 6749 section 2.1 <https://rfc-editor.org/rfc/rfc6749.html#section-2.1>`_), so they do not
+  authenticate the caller as RFC 7662 section 4 requires. This also keeps the validator's
+  device-code shortcut, which accepts a public client with no secret at all on a request carrying
+  ``grant_type=urn:ietf:params:oauth:grant-type:device_code``, from opening the endpoint. The
+  shortcut still applies at the token endpoint, for the device authorization grant itself.
+* **Bearer token**: the token must carry the ``introspection`` scope. It may have been issued to a
+  public or a confidential client.
+
+A caller that fails both checks receives the same bare ``403 Forbidden`` an unauthenticated
+caller gets, with an empty body.
+
+The client-authentication check calls the ``authenticate_client()`` of the configured
+``OAUTH2_BACKEND_CLASS`` once, so a custom backend's own policy always applies, and then checks the
+client that ``OAuthLibCore.authenticate_client()`` recorded on the request while that call ran. A
+custom backend that subclasses ``OAuthLibCore`` therefore keeps working as long as its
+``authenticate_client()`` either calls ``super().authenticate_client(request)``, adding any checks
+of its own before it returns the result, or returns ``False``. Returning ``True`` when that call
+did not authenticate the client authorizes nobody, and is logged as a warning. A backend that
+authenticates clients without going through ``OAuthLibCore.authenticate_client()``, such as one
+that does not subclass ``OAuthLibCore`` and runs the validator itself, cannot report which client
+authenticated, so the endpoint refuses client authentication for it and logs a warning. Each
+warning is logged the first time it applies to a backend class in a process. Bearer tokens are
+still accepted.
+
 Setup the Resource Server
 -------------------------
 Setup the :term:`Resource Server` like the :term:`Authorization Server` as described in the :doc:`tutorial/tutorial`.
@@ -74,7 +114,8 @@ The :term:`Resource Server` will try to verify its requests on the :term:`Author
 As allowed by RFC 7662, some external OAuth 2.0 servers support HTTP Basic Authentication.
 For these, use:
 ``RESOURCE_SERVER_INTROSPECTION_CREDENTIALS=('client_id','client_secret')`` instead
-of ``RESOURCE_SERVER_AUTH_TOKEN``.
+of ``RESOURCE_SERVER_AUTH_TOKEN``. When the :term:`Authorization Server` is Django OAuth Toolkit,
+these must be the credentials of a confidential client (see :ref:`introspection-authorization`).
 
 
 Token Audience Binding (RFC 8707)

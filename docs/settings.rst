@@ -390,6 +390,8 @@ RESOURCE_SERVER_INTROSPECTION_CREDENTIALS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The HTTP Basic Auth Client_ID and Client_Secret to authenticate the introspection request
 towards the introspect endpoint (RFC7662) as a tuple: ``(client_id, client_secret)``.
+Django OAuth Toolkit's introspection endpoint only accepts the credentials of a confidential
+client (see :ref:`introspection-authorization`).
 
 RESOURCE_SERVER_TOKEN_CACHING_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

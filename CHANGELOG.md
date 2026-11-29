@@ -13,6 +13,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Security
+* The token introspection endpoint (`IntrospectTokenView`) accepted a public client as an
+  authenticated caller, contrary to
+  [RFC 7662 section 4](https://datatracker.ietf.org/doc/html/rfc7662#section-4), which requires the
+  authorization server to authenticate the protected resources that call it so that the endpoint
+  cannot be used to scan for tokens
+  ([section 2.1](https://datatracker.ietf.org/doc/html/rfc7662#section-2.1)). The validator
+  authenticates a public client without a secret when the request carries
+  `grant_type=urn:ietf:params:oauth:grant-type:device_code`, and the introspection endpoint
+  authenticates its callers through the same client authentication, so anyone who knew a public
+  client's `client_id` could introspect any token.
+
+  On the client-authentication path (HTTP Basic or body credentials) the authenticated client must
+  now be confidential; the device-code shortcut keeps working at the token endpoint for the device
+  authorization grant. The bearer-token path is unchanged: a token with the `introspection` scope
+  is still accepted, whichever client it was issued to. Refused callers get the same bare `403` as
+  unauthenticated ones. `OAuthLibCore.authenticate_client()` now records the client it
+  authenticated on the Django request, and the endpoint checks that client; a custom
+  `OAUTH2_BACKEND_CLASS` whose `authenticate_client()` does not go through
+  `OAuthLibCore.authenticate_client()`, or returns `True` after it refused the client, can no
+  longer authenticate callers there, and a warning is logged once per backend class.
+
+  Upgrade impact: a public client can no longer introspect tokens through client authentication,
+  whether or not it presents a secret. A resource server that does so must authenticate as a
+  confidential client or present an access token with the `introspection` scope. No migration is
+  needed. This backports the client-authentication part of the fix for #1451 from #1877; the
+  `can_introspect` application flag added there is not part of this release. See "Who may
+  introspect" in `docs/resource_server.rst`.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
