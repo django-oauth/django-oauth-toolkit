@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1828 Two resource-server paths no longer log at the wrong level. A non-200 introspection
+  response is an ordinary response, not an exception, so it is logged with `log.warning` instead
+  of `log.exception` — the latter appended a meaningless `NoneType: None` line to every such
+  record, and attached an unrelated traceback whenever the call happened to be made from inside
+  some outer `except`. And `OAuth2ExtraTokenMiddleware` logged a full traceback for every request
+  carrying a bearer token that does not resolve, which is the normal outcome for an expired,
+  revoked or bogus token; it is now a single `log.debug` line. Operators filtering these records
+  at `ERROR` level will stop seeing them.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
