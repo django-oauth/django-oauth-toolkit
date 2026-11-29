@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1959 A `resource` parameter (RFC 8707) whose authority `urllib.parse.urlsplit()` refuses, such
+  as the unbalanced IPv6 literal in `https://[::1/v1`, no longer fails with HTTP 500 at the token
+  and authorization endpoints. `_parse_and_validate_uri` only caught the `ValueError` of a
+  malformed port, not the one `urlsplit()` raises itself. Such a value is now an invalid resource
+  indicator (`invalid_target`), and `validate_resource_as_url_prefix` treats it as a mismatch.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
