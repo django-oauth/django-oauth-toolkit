@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1941 A CIMD client ID metadata document whose JSON escapes decode to a lone UTF-16 surrogate
+  (for example `"client_name": "Acme\ud800"`) is now refused as an invalid document: resolution
+  logs it at INFO and arms the failure backoff like any other bad document. Before, the value
+  passed the metadata checks and failed inside `Application.save()`, which was logged as an
+  unexpected error with a full stack trace.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
