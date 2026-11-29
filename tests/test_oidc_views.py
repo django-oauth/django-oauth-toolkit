@@ -1,3 +1,4 @@
+import json
 import logging
 from urllib.parse import parse_qs, urlparse
 
@@ -9,6 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import RequestFactory, override_settings
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
+from jwcrypto import jwt
 from pytest_django.asserts import assertRedirects
 
 from oauth2_provider.authorization_server.oidc.views import (
@@ -738,6 +740,17 @@ def mock_request_for(user):
     request = RequestFactory().get("")
     request.user = user
     return request
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_logout_hint_with_non_uuid_jti_is_not_an_id_token(oidc_tokens, oidc_key, rp_settings):
+    # `jti` is a UUID field and the signature covers it, so a token signed with the OP key can
+    # carry anything there. One that is not a UUID was not issued by this OP: the hint is
+    # refused as "not an ID Token" instead of raising ValidationError out of the view (#1974).
+    claims = json.dumps({"aud": oidc_tokens.application.client_id, "jti": "nope"})
+    token = jwt.JWT(header=json.dumps({"alg": "RS256"}), claims=claims)
+    token.make_signed_token(oidc_key)
+    assert _load_id_token(token.serialize()) == (None, None)
 
 
 @pytest.mark.django_db(databases="__all__")

@@ -13,7 +13,7 @@ from urllib.parse import unquote_plus
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.hashers import check_password, identify_hasher
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import IntegrityError, router, transaction
 from django.http import HttpRequest
 from django.utils import dateformat, timezone
@@ -118,11 +118,25 @@ def _peek_unverified_claims(token: str) -> dict | None:
     unverified_token = jws.JWS()
     try:
         unverified_token.deserialize(token)
-        claims = json.loads(unverified_token.objects["payload"].decode("utf-8"))
+        payload = unverified_token.objects["payload"]
+        if isinstance(payload, str):
+            # A JSON serialization whose header sets "b64": false leaves the payload as the
+            # JSON string that was sent, not as the bytes it encodes.
+            payload = payload.encode("utf-8")
+        if not isinstance(payload, bytes):
+            # The same header also lets the payload be any other JSON type, such as a number.
+            return None
+        claims = json.loads(payload.decode("utf-8"))
     except (JWException, ValueError, KeyError, UnicodeDecodeError, RecursionError):
         # RecursionError: JSON nested deeper than the parser can follow.
         return None
     return claims if isinstance(claims, dict) else None
+
+
+#: The most `aud` members a token may carry. A list longer than this cannot name applications
+#: this OP knows, and it only exists to hand a huge `IN` list to the database: SQLite refuses
+#: more than 999 bound parameters by default, so such a token ends the request with an error.
+_MAX_AUDIENCES = 100
 
 
 def _is_usable_audience(audience: object) -> bool:
@@ -133,7 +147,7 @@ def _is_usable_audience(audience: object) -> bool:
     on both (PostgreSQL refuses a NUL with `DataError`).
     """
     audiences = [audience] if isinstance(audience, str) else audience
-    if not isinstance(audiences, list) or not audiences:
+    if not isinstance(audiences, list) or not audiences or len(audiences) > _MAX_AUDIENCES:
         return False
     try:
         for aud in audiences:
@@ -1637,8 +1651,9 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             # Every ID Token this OP issues has a jti. A verified JWT without one is
             # another JWT signed with the OP key, such as a signed UserInfo response.
             return IDToken.objects.get(jti=claims["jti"])
-        except (JWException, JWTExpired, ValueError, KeyError, IDToken.DoesNotExist):
+        except (JWException, JWTExpired, ValueError, KeyError, IDToken.DoesNotExist, ValidationError):
             # ValueError: `jwt.JWT` only reads the compact serialization.
+            # ValidationError: `jti` is a UUID field, and a signed token may carry anything.
             return None
 
     def _get_key_for_token(self, token: str) -> jwk.JWK | None:

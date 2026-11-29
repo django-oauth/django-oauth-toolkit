@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import datetime
 import json
@@ -37,6 +38,7 @@ from .utils import (
     KeyLookupBeforeIssue1949Validator,
     get_basic_auth_header,
     unsigned_jws_for_audience,
+    _unsigned_jws,
 )
 
 
@@ -1256,6 +1258,48 @@ def test_validate_jwt_bearer_token_malformed(oauth2_settings, mocker, token):
     validator = OAuth2Validator()
     assert validator._get_key_for_token(token) is None
     assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+
+
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_jwt_bearer_token_json_serialization_without_b64(oauth2_settings, mocker):
+    # A JSON serialization whose protected header sets "b64": false keeps the payload as the
+    # JSON value that was sent rather than its decoded bytes, so it need not be a string. Only
+    # an unencoded run of JSON is left to decode, and anything else rejects the token (#1974).
+
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+    header = b64(json.dumps({"alg": "HS256", "b64": False}).encode())
+    token = json.dumps({"protected": header, "payload": 5, "signature": b64(b"signature")})
+    validator = OAuth2Validator()
+    assert validator._get_key_for_token(token) is None
+    assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_jwt_bearer_token_audience_list_too_long(oauth2_settings, mocker):
+    # `aud` may be a list, and the client lookup it becomes passes one bound parameter per
+    # member: SQLite accepts 32766 today and 999 on older builds. A list this long cannot name
+    # applications the OP knows, so the token is rejected before it reaches the database (#1974).
+    audience = [f"client-id-{i}" for i in range(40000)]
+    token = _unsigned_jws(json.dumps({"aud": audience}).encode())
+    validator = OAuth2Validator()
+    assert validator._get_key_for_token(token) is None
+    assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_jwt_bearer_token_non_uuid_jti(oauth2_settings, mocker, application, oidc_key):
+    # `jti` is a UUID field and the signature covers it, so a signed token may carry anything in
+    # it. One that does was not issued by this OP, and the lookup must reject it rather than
+    # raise ValidationError out of the request (#1974).
+    claims = json.dumps({"aud": application.client_id, "jti": "nope"})
+    token = jwt.JWT(header=json.dumps({"alg": "RS256"}), claims=claims)
+    token.make_signed_token(oidc_key)
+    validator = OAuth2Validator()
+    assert validator.validate_jwt_bearer_token(token.serialize(), ["openid"], mocker.sentinel.request) is False
 
 
 def test_get_key_for_token_recursion_error(mocker):
