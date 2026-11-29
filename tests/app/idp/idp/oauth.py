@@ -36,9 +36,6 @@ class CustomOAuth2Validator(OAuth2Validator):
         auth_middleware.process_request(request)
         return request.user.is_authenticated
 
-    def validate_silent_authorization(self, request) -> None:
-        return True
-
     def get_additional_claims(self, request):
         # Standard OIDC claims sourced from the Django user. django-oauth-toolkit
         # filters each claim by the granted scope via ``oidc_claim_scope`` (e.g.

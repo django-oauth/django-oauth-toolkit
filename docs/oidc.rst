@@ -427,6 +427,20 @@ currently supported. See
 OIDC's `3.1.2.1 Authentication Request <https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest>`_
 for details.
 
+A request with ``prompt=none`` is never shown the login page: a user who is not
+logged in gets a ``login_required`` error (section 3.1.2.6) at the client's
+redirect URI. For an OpenID Connect request, oauthlib also asks the validator's
+``validate_silent_login()`` and ``validate_silent_authorization()``, and a
+``False`` from either answers the request with ``login_required`` or
+``consent_required`` respectively. ``OAuth2Validator`` returns ``True`` from
+both, leaving these decisions to the authorization endpoint. oauthlib asks them
+twice. The first time is while the request is validated, and oauthlib's request
+carries no user then: ``request.user`` is ``None``. For an anonymous user, and
+for a request that still needs consent, that is the only time. The second is
+when the response is created, with ``request.user`` set to the logged-in user.
+An override that decides per user should return ``True`` while
+``request.user`` is ``None`` and decide on the second call.
+
 OIDC Views
 ==========
 

@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1891 An OpenID Connect authorization request with `prompt=none` no longer fails with HTTP 500
+  on the stock `OAuth2Validator`. It did not implement oauthlib's `validate_silent_login` and
+  `validate_silent_authorization` hooks, so oauthlib's `NotImplementedError` escaped from the
+  authorization endpoint, for logged-in and anonymous users alike. Both hooks now return `True`
+  and leave the login and consent decisions to `AuthorizationView`, which handles such a request
+  as it does one without the `openid` scope (`login_required` for an anonymous user). oauthlib
+  asks the hooks twice: while the request is validated, with no user on its request, and when the
+  response is created, with `request.user` set. An override that decides per user should decide
+  on the second call. Validators that override the hooks are unaffected.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
