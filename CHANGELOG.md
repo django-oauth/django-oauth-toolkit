@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+
+### Fixed
+* #1900 The OpenID Connect discovery document now publishes `grant_types_supported`, built from
+  `OAUTH2_GRANT_TYPES_SUPPORTED` with the same `COMPLIANT_BCP_RFC9700_*` filtering as the RFC 8414
+  metadata. Omitting it made relying parties assume the default `["authorization_code", "implicit"]`
+  and hide `refresh_token`. With `COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT` on, `implicit` now stays in
+  `grant_types_supported` of both documents while a hybrid response type (for example `code token`)
+  is still advertised, because hybrid response types need it. Previously the RFC 8414 metadata
+  dropped it in that case.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and

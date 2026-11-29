@@ -457,7 +457,9 @@ ConnectDiscoveryInfoView
 Available at ``/o/.well-known/openid-configuration``, this view provides auto
 discovery information to OIDC clients, telling them the JWT issuer to use, the
 location of the JWKs to verify JWTs with, the token and userinfo endpoints to
-query, and other details.
+query, and other details. It also lists ``grant_types_supported``, taken from the
+:doc:`OAUTH2_GRANT_TYPES_SUPPORTED <settings>` setting, so relying
+parties can see that ``refresh_token`` is supported.
 
 
 JwksInfoView
