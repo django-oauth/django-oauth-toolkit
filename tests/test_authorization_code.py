@@ -24,6 +24,7 @@ from oauth2_provider.models import (
     get_refresh_token_model,
 )
 from oauth2_provider.views import ProtectedResourceView
+from oauth2_provider.views.base import consent_destination_host
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
@@ -647,6 +648,115 @@ class TestAuthorizationCodeView(BaseTest):
 
         response = self.client.post(reverse("oauth2_provider:authorize"), data=form_data)
         self.assertEqual(response.status_code, 400)
+
+    def test_authorize_page_shows_where_the_user_is_sent(self):
+        """The consent page names the redirect host in visible text (#1953)."""
+        self.client.login(username="test_user", password="123456")
+
+        response = self.client.get(
+            reverse("oauth2_provider:authorize"),
+            data={
+                "client_id": self.application.client_id,
+                "state": "random_state_string",
+                "scope": "read write",
+                "redirect_uri": "http://example.org",
+                "response_type": "code",
+            },
+        )
+        self.assertContains(response, "You will be sent to example.org.", status_code=200)
+        self.assertNotContains(response, "declared by the client")
+
+    def test_authorize_page_shows_client_id_host_when_it_is_a_url(self):
+        """A URL client_id is named on the consent page, next to the redirect host."""
+        self.client.login(username="test_user", password="123456")
+        self.application.client_id = "https://client.example/metadata"
+        self.application.redirect_uris = "http://localhost:8765/callback"
+        self.application.registration_source = Application.RegistrationSource.CIMD
+        self.application.save()
+
+        response = self.client.get(
+            reverse("oauth2_provider:authorize"),
+            data={
+                "client_id": self.application.client_id,
+                "state": "random_state_string",
+                "scope": "read write",
+                "redirect_uri": "http://localhost:8765/callback",
+                "response_type": "code",
+            },
+        )
+        self.assertContains(response, "You will be sent to localhost:8765.", status_code=200)
+        self.assertContains(response, "This name is declared by the client at client.example.")
+
+    def _get_consent_page(self, redirect_uri):
+        self.client.login(username="test_user", password="123456")
+        return self.client.get(
+            reverse("oauth2_provider:authorize"),
+            data={
+                "client_id": self.application.client_id,
+                "state": "random_state_string",
+                "scope": "read write",
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+            },
+        )
+
+    def test_authorize_page_shows_a_custom_scheme_redirect_in_full(self):
+        """A custom-scheme redirect has no host to name, so the page shows the whole URI."""
+        response = self._get_consent_page("custom-scheme://example.com")
+
+        self.assertContains(response, "You will be sent to custom-scheme://example.com.", status_code=200)
+        self.assertNotContains(response, "You will be sent to example.com.")
+
+    def test_authorize_page_omits_the_declared_by_notice_for_a_url_client_id_not_registered_by_cimd(self):
+        """Only a CIMD client's name is declared at its client_id host."""
+        self.application.client_id = "https://client.example/metadata"
+        self.application.save()
+
+        response = self._get_consent_page("http://example.org")
+
+        self.assertContains(response, "You will be sent to example.org.", status_code=200)
+        self.assertNotContains(response, "declared by the client")
+
+    def test_authorize_page_without_application_name(self):
+        """A CIMD client with no client_name gets wording that does not refer to a missing name."""
+        self.application.name = ""
+        self.application.client_id = "https://client.example/metadata"
+        self.application.redirect_uris = "http://localhost:8765/callback"
+        self.application.registration_source = Application.RegistrationSource.CIMD
+        self.application.save()
+
+        response = self._get_consent_page("http://localhost:8765/callback")
+
+        self.assertContains(response, "Authorize this application?", status_code=200)
+        self.assertContains(response, "This application is declared by the client at client.example.")
+        self.assertNotContains(response, "Authorize ?")
+        self.assertNotContains(response, "This name is declared")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param("https://example.org/callback", "example.org", id="https"),
+        pytest.param("http://EXAMPLE.org:8080/cb", "example.org:8080", id="port-and-lowercase-host"),
+        pytest.param("http://example.org:0/cb", "example.org:0", id="port-zero"),
+        pytest.param("http://[::1]:8080/cb", "[::1]:8080", id="ipv6-with-port"),
+        pytest.param("http://[2001:db8::1]/cb", "[2001:db8::1]", id="ipv6-without-port"),
+        pytest.param("https://user:secret@example.org/cb", "example.org", id="userinfo-dropped"),
+        pytest.param("http:///cb", "", id="empty-host"),
+        pytest.param("example.org/callback", "", id="no-scheme-separator"),
+        pytest.param("com.example.app:/callback", "", id="private-use-scheme-single-slash"),
+        pytest.param("myapp://callback", "", id="custom-scheme"),
+        pytest.param("app://tenant:prod", "", id="custom-scheme-invalid-port"),
+        pytest.param("http://example.org:99999/cb", "", id="port-out-of-range"),
+        pytest.param("http://example.org:abc/cb", "", id="port-not-a-number"),
+        pytest.param("x://[abc", "", id="unclosed-ipv6-bracket"),
+        pytest.param("http://[abc", "", id="unclosed-ipv6-bracket-http"),
+        pytest.param("", "", id="empty"),
+        pytest.param(None, "", id="none"),
+    ],
+)
+def test_consent_destination_host(value, expected):
+    assert consent_destination_host(value) == expected
 
 
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)

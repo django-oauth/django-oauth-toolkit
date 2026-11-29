@@ -76,6 +76,33 @@ class BaseAuthorizationView(LoginRequiredMixin, OAuthLibMixin, View):
 RFC3339 = "%Y-%m-%dT%H:%M:%SZ"
 
 
+def consent_destination_host(value: str | None) -> str:
+    """Host, and port when one is set, of an ``http`` or ``https`` URI shown on the consent page.
+
+    Any other value has no host to show: a client identifier that is not a URL,
+    a custom-scheme redirect URI such as ``myapp://callback`` (whose "host" is
+    really a path), or a URI that cannot be parsed. An IPv6 address is wrapped
+    in brackets so a port stays unambiguous.
+    """
+    if not value:
+        return ""
+    try:
+        parsed = urlparse(value)
+        port = parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in ("http", "https"):
+        return ""
+    hostname = parsed.hostname
+    if not hostname:
+        return ""
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    if port is not None:
+        return f"{hostname}:{port}"
+    return hostname
+
+
 class AuthorizationView(BaseAuthorizationView, FormView):
     """
     Implements an endpoint to handle *Authorization Requests* as in :rfc:`4.1.1` and prompting the
@@ -294,6 +321,16 @@ class AuthorizationView(BaseAuthorizationView, FormView):
         except OAuthToolkitError as error:
             return self.error_response(error, application)
 
+        # Only now that the consent page is rendered, so skipped consent pays nothing.
+        # The hosts are visible text. The full URIs stay in the hidden fields, which
+        # a user does not read (issue #1953, CIMD draft section 6.4).
+        # A redirect URI without an http(s) host, such as a native app's custom scheme,
+        # is shown in full rather than as a misleading "host".
+        redirect_uri = credentials.get("redirect_uri") or ""
+        kwargs["redirect_host"] = consent_destination_host(redirect_uri) or redirect_uri
+        # Only a CIMD client's name is declared by the host of its client_id URL.
+        is_cimd = application.registration_source == application.RegistrationSource.CIMD
+        kwargs["client_id_host"] = consent_destination_host(credentials.get("client_id")) if is_cimd else ""
         return self.render_to_response(self.get_context_data(**kwargs))
 
     def handle_prompt_login(self):

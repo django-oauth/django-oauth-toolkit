@@ -5,7 +5,21 @@
     <div class="block-center">
         {% if not error %}
             <form id="authorizationForm" method="post">
-                <h3 class="block-center-heading">{% trans "Authorize" %} {{ application.name }}?</h3>
+                {% if application.name %}
+                    <h3 class="block-center-heading">{% trans "Authorize" %} {{ application.name }}?</h3>
+                {% else %}
+                    <h3 class="block-center-heading">{% trans "Authorize this application?" %}</h3>
+                {% endif %}
+                {% if redirect_host %}
+                    <p>{% blocktrans %}You will be sent to {{ redirect_host }}.{% endblocktrans %}</p>
+                {% endif %}
+                {% if client_id_host %}
+                    {% if application.name %}
+                        <p>{% blocktrans %}This name is declared by the client at {{ client_id_host }}.{% endblocktrans %}</p>
+                    {% else %}
+                        <p>{% blocktrans %}This application is declared by the client at {{ client_id_host }}.{% endblocktrans %}</p>
+                    {% endif %}
+                {% endif %}
                 {% csrf_token %}
 
                 {% for field in form %}

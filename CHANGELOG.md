@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1953 The consent page names the host the user will be sent to (the full URI for a custom-scheme
+  redirect such as `myapp://callback`), and, for a client registered through a Client ID Metadata
+  Document, the host that declared the client name. Both were only in hidden form fields. A custom
+  `oauth2_provider/authorize.html` template shows them only once it renders the new
+  `redirect_host` and `client_id_host` context variables (see the templates documentation).
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
