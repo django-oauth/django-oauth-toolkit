@@ -271,7 +271,11 @@ class AuthorizationView(BaseAuthorizationView, FormView):
                 )
                 return self.redirect(uri, application)
 
-            elif require_approval == "auto":
+            # prompt=none forbids a consent page (OpenID Connect Core 1.0
+            # section 3.1.2.1), so a grant the user already made is the
+            # client's pre-configured consent whatever approval_prompt says:
+            # force cannot ask again when asking is forbidden.
+            elif require_approval == "auto" or "none" in prompt:
                 tokens = (
                     get_access_token_model()
                     .objects.filter(
@@ -280,9 +284,15 @@ class AuthorizationView(BaseAuthorizationView, FormView):
                     .all()
                 )
 
-                # check past authorizations regarded the same scopes as the current one
+                # check past authorizations regarded the same scopes as the current one.
+                # A prompt=none request that only reaches this scan because asking is
+                # forbidden (force) must have its RFC 8707 resources covered too; auto
+                # keeps its scopes-only scan.
+                resources_checked = require_approval != "auto"
                 for token in tokens:
-                    if token.allow_scopes(scopes):
+                    if token.allow_scopes(scopes) and (
+                        not resources_checked or self._resources_covered(credentials, token.resource)
+                    ):
                         uri, headers, body, status = self.create_authorization_response(
                             request=self.request,
                             scopes=" ".join(scopes),
@@ -294,7 +304,52 @@ class AuthorizationView(BaseAuthorizationView, FormView):
         except OAuthToolkitError as error:
             return self.error_response(error, application)
 
+        # prompt=none must not display a consent page (OpenID Connect Core
+        # 1.0 section 3.1.2.1). Reaching here means the user is authenticated
+        # and no prior grant covers the request, so answer consent_required
+        # (section 3.1.2.6) instead of rendering the form.
+        if "none" in prompt:
+            return self._login_required_response(credentials, error="consent_required")
+
         return self.render_to_response(self.get_context_data(**kwargs))
+
+    @staticmethod
+    def _resources_covered(credentials: dict, granted: list[str]) -> bool:
+        """Whether a token for the RFC 8707 resources *granted* covers the ones
+        this request asks for.
+
+        No resource is a distinct value (an unrestricted audience), not a
+        wildcard: a request without one is covered only by a token without one,
+        and a request for resources only by a token that names all of them. A
+        token records the audience it was issued for, which the token request
+        may have narrowed from what the user approved, so a narrowed token does
+        not cover a request without a resource.
+        """
+        requested = set(credentials.get("resource") or [])
+        if not requested:
+            return not granted
+        return requested <= set(granted)
+
+    def _login_required_response(self, credentials: dict, error: str = "login_required") -> HttpResponse:
+        """Redirect a ``login_required`` or ``consent_required`` error to the
+        client (OpenID Connect Core 1.0 section 3.1.2.6), for a request that
+        oauthlib has validated.
+        """
+        # oauthlib has confirmed redirect_uri is registered for the client.
+        redirect_uri = credentials["redirect_uri"]
+        application = get_application_model().objects.get(client_id=credentials["client_id"])
+
+        response_parameters = {"error": error}
+
+        # REQUIRED if the Authorization Request included the state parameter.
+        # Set to the value received from the Client
+        state = credentials.get("state")
+        if state:
+            response_parameters["state"] = state
+
+        separator = "&" if "?" in redirect_uri else "?"
+        redirect_to = redirect_uri + separator + urlencode(response_parameters)
+        return self.redirect(redirect_to, application)
 
     def handle_prompt_login(self):
         path = self.request.build_absolute_uri()
@@ -449,21 +504,7 @@ class AuthorizationView(BaseAuthorizationView, FormView):
                 # redirect_uri, so this is safe.
                 return self.error_response(error, application=None)
 
-            # oauthlib has confirmed redirect_uri is registered for the client.
-            redirect_uri = credentials["redirect_uri"]
-            application = get_application_model().objects.get(client_id=credentials["client_id"])
-
-            response_parameters = {"error": "login_required"}
-
-            # REQUIRED if the Authorization Request included the state parameter.
-            # Set to the value received from the Client
-            state = credentials.get("state")
-            if state:
-                response_parameters["state"] = state
-
-            separator = "&" if "?" in redirect_uri else "?"
-            redirect_to = redirect_uri + separator + urlencode(response_parameters)
-            return self.redirect(redirect_to, application)
+            return self._login_required_response(credentials)
 
         if "create" in prompt:
             # If prompt contains create and the user is not authenticated,

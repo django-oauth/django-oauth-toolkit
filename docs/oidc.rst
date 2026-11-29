@@ -441,6 +441,30 @@ when the response is created, with ``request.user`` set to the logged-in user.
 An override that decides per user should return ``True`` while
 ``request.user`` is ``None`` and decide on the second call.
 
+A request with ``prompt=none`` is never shown the consent page either. A client
+with ``skip_authorization`` gets its response as usual, and so does one the user
+has already granted an unexpired access token for the scopes it requests,
+whatever ``approval_prompt`` or ``REQUEST_APPROVAL_PROMPT`` says: that grant is
+the client's pre-configured consent, and ``force`` cannot ask again when OpenID
+Connect Core 1.0 section 3.1.2.1 forbids asking. Any other ``prompt=none``
+request, including one without the ``openid`` scope, gets a
+``consent_required`` error (section 3.1.2.6) at its redirect URI instead of the
+consent page. See :ref:`skip-auth-form`.
+
+Under ``force``, the token must also be for the same RFC 8707 ``resource``
+values: a token without a resource covers only a request without one, and a
+request for resources only a token that names all of them, as no resource
+means an unrestricted audience, not any audience. A token records the audience
+it was issued for, which the token request may narrow, so a client that adds
+``resource`` at the token endpoint to an authorization that named none cannot
+renew that authorization with ``prompt=none``. ``auto`` compares scopes only,
+for ``prompt=none`` as for any other request.
+
+Remembered consent is read from access tokens only, so an implicit client that
+asks for ``response_type=id_token`` (no access token) gets
+``consent_required`` for every ``prompt=none`` request unless it has
+``skip_authorization``.
+
 OIDC Views
 ==========
 

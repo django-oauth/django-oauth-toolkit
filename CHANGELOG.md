@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asks the hooks twice: while the request is validated, with no user on its request, and when the
   response is created, with `request.user` set. An override that decides per user should decide
   on the second call. Validators that override the hooks are unaffected.
+* #1928 An authenticated authorization request with `prompt=none` that still needs consent
+  redirects with `error=consent_required` instead of rendering the consent page. OpenID Connect
+  Core 1.0 §3.1.2.1 forbids any consent UI when `prompt` is `none`, and §3.1.2.6 defines
+  `consent_required` for that case. Clients with `skip_authorization`, and clients the user has
+  already granted an unexpired access token for the requested scopes (and, under `force`, RFC 8707
+  resources), get their response without a page: under `prompt=none` that grant is the client's
+  pre-configured consent whatever `approval_prompt` or `REQUEST_APPROVAL_PROMPT` says. Requests
+  without `prompt=none` are unaffected. An implicit `response_type=id_token` client has no access
+  token, so it gets `consent_required` unless it has `skip_authorization`.
 
 ## [3.4.1] - 2026-08-21
 
