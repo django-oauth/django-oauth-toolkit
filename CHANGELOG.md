@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+### Fixed
+* #1827 The remote introspection POST is now time-bounded by a new
+  `RESOURCE_SERVER_INTROSPECTION_TIMEOUT_SECONDS` setting (default `5`, matching
+  `CIMD_FETCH_TIMEOUT_SECONDS`). `requests` applies no timeout of its own, so an authorization server
+  that accepted the connection and then stalled held one worker per request carrying a bearer token
+  until the pool was exhausted. A timeout is handled like any other failed introspection request: the
+  token is treated as invalid.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and

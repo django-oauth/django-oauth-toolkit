@@ -2,6 +2,7 @@ import calendar
 import datetime
 
 import pytest
+import requests
 from django.conf import settings
 from django.conf.urls import include
 from django.contrib.auth import get_user_model
@@ -369,6 +370,43 @@ class TestTokenIntrospectionAuth(TestCase):
         finally:
             settings.USE_TZ = settings_use_tz_backup
             settings.TIME_ZONE = settings_time_zone_backup
+
+    @mock.patch("requests.post", side_effect=requests.exceptions.Timeout("too slow"))
+    def test_get_token_from_authentication_server_timeout_returns_none(self, mock_get):
+        """An introspection endpoint that stalls past the timeout leaves the token invalid."""
+        token = self.validator._get_token_from_authentication_server(
+            "foo",
+            self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_URL,
+            self.oauth2_settings.RESOURCE_SERVER_AUTH_TOKEN,
+            self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_CREDENTIALS,
+        )
+        self.assertIsNone(token)
+
+    @mock.patch("requests.post", side_effect=mocked_requests_post)
+    def test_get_token_from_authentication_server_uses_default_timeout(self, mock_get):
+        """The POST is time-bounded even when no timeout is configured, so a stalled
+        authorization server cannot hold a worker indefinitely."""
+        self.validator._get_token_from_authentication_server(
+            "foo",
+            self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_URL,
+            self.oauth2_settings.RESOURCE_SERVER_AUTH_TOKEN,
+            self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_CREDENTIALS,
+        )
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs["timeout"], 5)
+
+    @mock.patch("requests.post", side_effect=mocked_requests_post)
+    def test_get_token_from_authentication_server_uses_configured_timeout(self, mock_get):
+        """``RESOURCE_SERVER_INTROSPECTION_TIMEOUT_SECONDS`` is passed through to the POST."""
+        self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_TIMEOUT_SECONDS = 1.5
+        self.validator._get_token_from_authentication_server(
+            "foo",
+            self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_URL,
+            self.oauth2_settings.RESOURCE_SERVER_AUTH_TOKEN,
+            self.oauth2_settings.RESOURCE_SERVER_INTROSPECTION_CREDENTIALS,
+        )
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs["timeout"], 1.5)
 
     @mock.patch("requests.post", side_effect=mocked_requests_post)
     def test_validate_bearer_token(self, mock_get):
