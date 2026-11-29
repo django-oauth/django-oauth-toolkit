@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
+## [unreleased]
+
+### Fixed
+* #1938 `TokenView.device_flow_token_response` now checks `device.is_expired()` when polling `/o/token/`,
+  so polling after a device grant's deadline returns `expired_token` (RFC 8628 §3.5) instead of
+  `authorization_pending`, and an authorized grant can no longer be exchanged for tokens after its
+  deadline. Backported from #1939.
+
 ## [3.4.1] - 2026-08-21
 
 This release is dominated by **security hardening of redirect URI matching, token revocation and
