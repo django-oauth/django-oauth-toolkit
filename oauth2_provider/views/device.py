@@ -12,7 +12,7 @@ from oauthlib.common import Request as OAuthlibRequest
 from oauthlib.common import urlencode
 from oauthlib.oauth2 import DeviceApplicationServer
 
-from oauth2_provider.compat import login_not_required
+from oauth2_provider.compat import OAUTHLIB_VALIDATES_DEVICE_CODE, login_not_required
 from oauth2_provider.models import (
     AbstractDeviceGrant,
     DeviceCodeResponse,
@@ -37,8 +37,17 @@ class DeviceAuthorizationView(OAuthLibMixin, View):
             return http.JsonResponse(data=json.loads(response), status=status, headers=headers)
 
         client_id = request.POST["client_id"]
+        # oauthlib 4.0.1 and later resolve the scopes while validating the request (the
+        # ones asked for, or the client's defaults) and return them as a ``scope`` key,
+        # which RFC 8628 section 3.2 does not define and ``DeviceCodeResponse`` does not
+        # carry: the grant stores them and the device gets the RFC response. The key is
+        # left out when no scopes were resolved, and the grant stores none rather than
+        # asking the scopes backend a second time. Older oauthlib leaves the resolution
+        # to this view.
         requested_scope = request.POST.get("scope", "").strip()
-        if requested_scope:
+        if OAUTHLIB_VALIDATES_DEVICE_CODE:
+            scope = response.pop("scope", "")
+        elif requested_scope:
             scope = requested_scope
         else:
             Application = get_application_model()
