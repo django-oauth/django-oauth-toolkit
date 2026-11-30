@@ -1,4 +1,3 @@
-import base64
 import contextlib
 import datetime
 import json
@@ -27,7 +26,12 @@ from oauth2_provider.models import (
     get_grant_model,
     get_refresh_token_model,
 )
-from oauth2_provider.oauth2_validators import OAuth2Validator
+from oauth2_provider.oauth2_validators import (
+    _MAX_AUDIENCES,
+    OAuth2Validator,
+    _is_usable_audience,
+    _peek_unverified_claims,
+)
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
@@ -36,9 +40,10 @@ from .utils import (
     MALFORMED_JWTS,
     UNVERIFIABLE_TOKENS,
     KeyLookupBeforeIssue1949Validator,
+    _json_serialization,
+    _unsigned_jws,
     get_basic_auth_header,
     unsigned_jws_for_audience,
-    _unsigned_jws,
 )
 
 
@@ -1261,28 +1266,47 @@ def test_validate_jwt_bearer_token_malformed(oauth2_settings, mocker, token):
 
 
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
-def test_validate_jwt_bearer_token_json_serialization_without_b64(oauth2_settings, mocker):
+def test_validate_jwt_bearer_token_json_serialization_payload_not_a_string(oauth2_settings, mocker):
     # A JSON serialization whose protected header sets "b64": false keeps the payload as the
-    # JSON value that was sent rather than its decoded bytes, so it need not be a string. Only
-    # an unencoded run of JSON is left to decode, and anything else rejects the token (#1974).
-
-    def b64(data: bytes) -> str:
-        return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-    header = b64(json.dumps({"alg": "HS256", "b64": False}).encode())
-    token = json.dumps({"protected": header, "payload": 5, "signature": b64(b"signature")})
+    # JSON value that was sent rather than the bytes it encodes, so it need not be a string.
+    # Only a string is left to parse as claims, and anything else rejects the token (#1974).
+    token = _json_serialization({"alg": "HS256", "b64": False}, 5)
     validator = OAuth2Validator()
+    assert _peek_unverified_claims(token) is None
     assert validator._get_key_for_token(token) is None
     assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
 
 
 @pytest.mark.django_db(databases="__all__")
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
+def test_validate_jwt_bearer_token_json_serialization_string_payload(oauth2_settings, mocker, application):
+    # The token in the issue's reproduction: with "b64": false the payload is the JSON text that
+    # was sent, so it has to be encoded before it is parsed. Without that, `.decode` raises
+    # AttributeError and the request ends in an error (#1974).
+    claims = {"aud": application.client_id}
+    token = _json_serialization({"alg": "HS256", "b64": False}, json.dumps(claims))
+    validator = OAuth2Validator()
+    assert _peek_unverified_claims(token) == claims
+    assert validator._get_key_for_token(token) is not None
+    assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
+
+
+def test_is_usable_audience_caps_the_number_of_members():
+    # The cap is what keeps a token from handing an arbitrarily long `IN` list to the database,
+    # so the lookup depends on the boundary either side of it (#1974).
+    audience = [f"client-id-{i}" for i in range(_MAX_AUDIENCES)]
+    assert _is_usable_audience(audience) is True
+    assert _is_usable_audience([*audience, "client-id-one-too-many"]) is False
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
 def test_validate_jwt_bearer_token_audience_list_too_long(oauth2_settings, mocker):
     # `aud` may be a list, and the client lookup it becomes passes one bound parameter per
-    # member: SQLite accepts 32766 today and 999 on older builds. A list this long cannot name
-    # applications the OP knows, so the token is rejected before it reaches the database (#1974).
-    audience = [f"client-id-{i}" for i in range(40000)]
+    # member. Every database this runs on refuses a list this long: SQLite more than 32766
+    # (999 on older builds), PostgreSQL and MySQL more than 65535, Oracle an `IN` list of more
+    # than 1000. So the token is rejected before it reaches the database (#1974).
+    audience = [f"client-id-{i}" for i in range(70000)]
     token = _unsigned_jws(json.dumps({"aud": audience}).encode())
     validator = OAuth2Validator()
     assert validator._get_key_for_token(token) is None
@@ -1299,7 +1323,9 @@ def test_validate_jwt_bearer_token_non_uuid_jti(oauth2_settings, mocker, applica
     token = jwt.JWT(header=json.dumps({"alg": "RS256"}), claims=claims)
     token.make_signed_token(oidc_key)
     validator = OAuth2Validator()
-    assert validator.validate_jwt_bearer_token(token.serialize(), ["openid"], mocker.sentinel.request) is False
+    assert (
+        validator.validate_jwt_bearer_token(token.serialize(), ["openid"], mocker.sentinel.request) is False
+    )
 
 
 def test_get_key_for_token_recursion_error(mocker):

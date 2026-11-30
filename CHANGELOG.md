@@ -421,12 +421,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
-* #1974 Three more malformed ID Tokens are refused as invalid instead of ending the request with an
-  error: a JSON serialization whose protected header sets `"b64": false` and whose payload is not a
-  string, an `aud` claim listing far more audiences than any client lookup can take, and a correctly
-  signed token whose `jti` is not a UUID. They are rejected on a protected resource
-  (`validate_jwt_bearer_token`) and on RP-Initiated Logout (`id_token_hint`), as the tokens #1952
-  rejects already are.
+* #1974 Three more malformed tokens are refused as invalid instead of ending the request with an
+  error: a JSON serialization whose protected header sets `"b64": false` and whose payload is not
+  a JSON object in either the unencoded or the base64url-encoded form, an `aud` claim naming more
+  than 100 audiences, and a correctly signed token whose `jti` is not a UUID. A JSON serialization
+  cannot reach a protected resource over HTTP, because oauthlib only routes a bearer token to
+  `validate_jwt_bearer_token` when it starts with `ey` and has two or four dots, so the first is
+  rejected on RP-Initiated Logout (`id_token_hint`) and where such a token is handed to the
+  validator directly. The other two are rejected on both. As with the tokens #1949 rejects, the
+  request answers with an invalid token rather than a server error.
 * #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Issuing the
   token moves the grant to the new `used` status (migration `0033`; a swapped `DeviceGrant` model
   needs a migration of its own app for the new choice), and a further poll with the same code is

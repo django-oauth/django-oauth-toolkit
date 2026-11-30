@@ -133,9 +133,11 @@ def _peek_unverified_claims(token: str) -> dict | None:
     return claims if isinstance(claims, dict) else None
 
 
-#: The most `aud` members a token may carry. A list longer than this cannot name applications
-#: this OP knows, and it only exists to hand a huge `IN` list to the database: SQLite refuses
-#: more than 999 bound parameters by default, so such a token ends the request with an error.
+#: The most `aud` members a token may carry. No ID Token this OP issues names this many
+#: applications, and every member costs the client lookup a bound parameter: a longer list
+#: is one no database accepts (SQLite refuses more than 999 bound parameters by default and
+#: 32766 since 3.32, PostgreSQL and MySQL more than 65535, Oracle an `IN` list of more than
+#: 1000), so such a token would end the request with an error.
 _MAX_AUDIENCES = 100
 
 
@@ -179,7 +181,9 @@ def _get_key_for_unverified_token(validator: "OAuth2Validator", token: str) -> j
         return validator._get_key_for_token(token)
     except ImproperlyConfigured as exc:
         log.error("Rejecting an ID Token, the key to verify it could not be loaded: %s", exc)
-    except (JWException, ValueError, KeyError, TypeError, RecursionError) as exc:
+    except (JWException, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        # AttributeError: an override that decodes the payload of a JSON serialization whose
+        # header sets "b64": false, which is a `str` and so has no `decode`.
         log.debug("Rejecting an ID Token that could not be parsed: %r", exc)
     return None
 
@@ -1701,11 +1705,16 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                 )
             return None
 
-    def _get_client_by_audience(self, audience):
+    def _get_client_by_audience(self, audience: str | list[str]) -> AbstractApplication | None:
         """
         Load a client by the aud claim in a JWT.
         aud may be multi-valued, if your provider makes it so.
         This function is separate to allow further customization.
+
+        At most `_MAX_AUDIENCES` members are passed in: an `aud` listing more of them is
+        refused before this is reached, since no ID Token this OP issues names that many
+        applications, and the lookup it would become passes the database one bound parameter
+        per member. An override that turns an `aud` into its own query inherits that limit.
         """
         if isinstance(audience, str):
             audience = [audience]
