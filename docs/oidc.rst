@@ -194,8 +194,7 @@ verified is still rejected, and a ``client_id`` given alongside it is still requ
 the ID Token was issued for.
 
 An ``aud`` claim may name more than one audience, and one that names more than 100 is refused as not
-an ID Token this OP issued: the client lookup it becomes passes the database one bound parameter per
-audience, and no ID Token this OP issues names that many applications.
+an ID Token this OP issued. The limit is described under ``OIDC_RSA_PRIVATE_KEY`` in :doc:`settings`.
 
 ``Application.clean()`` validates an application's ``post_logout_redirect_uris`` like its
 ``redirect_uris``: by ``REDIRECT_URI_VALIDATOR`` (by default, against ``ALLOWED_REDIRECT_URI_SCHEMES``)

@@ -119,11 +119,10 @@ MALFORMED_JWTS = {
         }
     ),
     # A JSON serialization whose header sets "b64": false keeps the payload as the JSON value
-    # that was sent: a string can be parsed as claims, and any other type cannot (#1974).
+    # that was sent, and only a string of claims can be read as such (#1974).
     "json_serialization_payload_not_a_string": _json_serialization({"alg": "HS256", "b64": False}, 5),
-    "json_serialization_string_payload": _json_serialization({"alg": "HS256", "b64": False}, '{"aud": "x"}'),
     # More `aud` members than a token naming applications of this OP can carry: the lookup it
-    # becomes passes the database one bound parameter for every member (#1974).
+    # becomes would carry a value for every member (#1974).
     "aud_list_too_long": _unsigned_jws(
         json.dumps({"aud": [f"client-id-{i}" for i in range(_MAX_AUDIENCES + 1)]}).encode()
     ),

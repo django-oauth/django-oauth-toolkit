@@ -1301,15 +1301,16 @@ def test_is_usable_audience_caps_the_number_of_members():
 
 @pytest.mark.django_db(databases="__all__")
 @pytest.mark.oauth2_settings(presets.OIDC_SETTINGS_RW)
-def test_validate_jwt_bearer_token_audience_list_too_long(oauth2_settings, mocker):
-    # `aud` may be a list, and the client lookup it becomes passes one bound parameter per
-    # member. Every database this runs on refuses a list this long: SQLite more than 32766
-    # (999 on older builds), PostgreSQL and MySQL more than 65535, Oracle an `IN` list of more
-    # than 1000. So the token is rejected before it reaches the database (#1974).
+def test_validate_jwt_bearer_token_audience_list_too_long(oauth2_settings, mocker, django_assert_num_queries):
+    # `aud` may be a list, and the client lookup it becomes carries a value per member. The cap
+    # keeps a token that long from being looked up at all, so this holds on every backend:
+    # unpatched, the lookup runs a query, and on SQLite it fails with "too many SQL variables"
+    # for the 40,000 members the issue sent (#1974).
     audience = [f"client-id-{i}" for i in range(70000)]
     token = _unsigned_jws(json.dumps({"aud": audience}).encode())
     validator = OAuth2Validator()
-    assert validator._get_key_for_token(token) is None
+    with django_assert_num_queries(0):
+        assert validator._get_key_for_token(token) is None
     assert validator.validate_jwt_bearer_token(token, ["openid"], mocker.sentinel.request) is False
 
 

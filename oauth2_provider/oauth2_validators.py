@@ -134,10 +134,10 @@ def _peek_unverified_claims(token: str) -> dict | None:
 
 
 #: The most `aud` members a token may carry. No ID Token this OP issues names this many
-#: applications, and every member costs the client lookup a bound parameter: a longer list
-#: is one no database accepts (SQLite refuses more than 999 bound parameters by default and
-#: 32766 since 3.32, PostgreSQL and MySQL more than 65535, Oracle an `IN` list of more than
-#: 1000), so such a token would end the request with an error.
+#: applications, so a token that does is not one of ours, and its `aud` would only cost the
+#: client lookup a bound parameter per member. A backend that binds every value refuses a
+#: lookup that long: SQLite accepts 32766 of them (999 on older builds). So the list is
+#: refused before the lookup is made, whichever backend serves it.
 _MAX_AUDIENCES = 100
 
 
@@ -181,9 +181,7 @@ def _get_key_for_unverified_token(validator: "OAuth2Validator", token: str) -> j
         return validator._get_key_for_token(token)
     except ImproperlyConfigured as exc:
         log.error("Rejecting an ID Token, the key to verify it could not be loaded: %s", exc)
-    except (JWException, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
-        # AttributeError: an override that decodes the payload of a JSON serialization whose
-        # header sets "b64": false, which is a `str` and so has no `decode`.
+    except (JWException, ValueError, KeyError, TypeError, RecursionError) as exc:
         log.debug("Rejecting an ID Token that could not be parsed: %r", exc)
     return None
 
