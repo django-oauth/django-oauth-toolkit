@@ -303,7 +303,10 @@ A CIMD fetcher must also keep two things the default does before and after the r
 ``safe_fetch.fetch_https_document()`` does all of the list above except the size cap and hands the
 unread response to a callback. ``safe_fetch.read_json_document()`` applies the status, media type,
 size and JSON-object checks to a response; a transport error while it reads the body is raised as
-the ``urllib3`` exception, for the fetcher to convert. A fetcher that only changes one step can
+the ``urllib3`` exception, for the fetcher to convert. The fetch's timeout covers the callback too:
+once the deadline passes, whatever the callback returns or raises (a ``urllib3`` error or the
+fetcher's own error class) is reported as a timeout, because a response cut off by the deadline can
+look complete, so keep slow work out of the callback. A fetcher that only changes one step can
 reuse the rest. ``fetch_https_document()`` enforces its deadline on the socket urllib3 hands to the
 ``SSLContext`` it is given, through ``SSLContext.wrap_socket()``. urllib3's own connection classes all
 wrap their sockets that way, so a process-wide ``urllib3.HTTPSConnectionPool.ConnectionCls``

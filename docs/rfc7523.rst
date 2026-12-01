@@ -249,6 +249,9 @@ Settings
 
 ``CLIENT_ASSERTION_JWKS_FETCH_TIMEOUT_SECONDS`` (default ``5``)
     Total time budget for one JWK Set fetch, shared across all addresses the host resolves to.
+    Connecting, the TLS handshake and reading the response are cut off when it runs out. Time
+    spent resolving the host counts against it, though a lookup is only as bounded as the system
+    resolver.
 
 ``CLIENT_ASSERTION_JWKS_MAX_SIZE`` (default ``65536``)
     Maximum size in bytes of a fetched JWK Set document.

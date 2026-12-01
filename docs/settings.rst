@@ -986,6 +986,8 @@ OIDC_REQUEST_URI_FETCH_TIMEOUT_SECONDS
 Default: ``5``
 
 Total time allowed for fetching a ``request_uri``, across every address its host resolves to.
+Connecting, the TLS handshake and reading the response are cut off when it runs out. Time spent
+resolving the host counts against it, though a lookup is only as bounded as the system resolver.
 
 OIDC_REQUEST_URI_FAILURE_BACKOFF_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

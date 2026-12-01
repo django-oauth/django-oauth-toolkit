@@ -203,9 +203,17 @@ def fetch_https_document(url, *, timeout, read_response, exc_class=SafeFetchErro
     the caller's own status/size/content checks. Raises *exc_class* when the
     URL is invalid, resolution fails, every address attempt errors, or
     *timeout* seconds pass: the timeout bounds the fetch in wall-clock time,
-    across every address and including the reads *read_response* makes. DNS
-    resolution counts against it but is bounded only by the system resolver,
-    since ``getaddrinfo`` takes no timeout.
+    across every address and including *read_response*. DNS resolution counts
+    against it but is bounded only by the system resolver, since
+    ``getaddrinfo`` takes no timeout.
+
+    Once the deadline has cut the connection off, a short read can look like
+    a complete response, so whatever *read_response* does after that is
+    treated as a timeout: its result is discarded, and a urllib3 error or an
+    *exc_class* error it raises becomes the timeout error. That holds even if
+    the body had been read in full before the deadline and only the callback's
+    own work ran past it, so keep slow work (parsing aside) out of
+    *read_response*. Any other exception it raises propagates unchanged.
     """
     # urlsplit, not urlparse: urlparse splits a legacy ";params" component off
     # the last path segment, which would silently drop it from the fetched
