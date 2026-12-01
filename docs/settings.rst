@@ -785,6 +785,13 @@ RP-Initiated Logout. If it is removed, or replaced by something that is not a us
 key, while RS256 applications exist, the server rejects those tokens and logs an
 error on the ``oauth2_provider`` logger for each one.
 
+The value must be an unencrypted RSA private key in PEM format. While ``OIDC_ENABLED`` is
+on, any other value that is not empty is reported by the ``oauth2_provider.E009`` system
+check, as an error. Django runs system checks in
+``manage.py check`` and in the management commands that call them, such as ``migrate`` and
+``runserver``. A WSGI or ASGI server does not run them when it starts, so a deployment that
+starts the server without running one of these commands first does not get the report.
+
 OIDC_RSA_PRIVATE_KEYS_INACTIVE
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Default: ``[]``
@@ -795,6 +802,20 @@ but are published in the jwks_uri location.
 This is useful for providing a smooth transition during key rotation.
 ``OIDC_RSA_PRIVATE_KEY`` can be replaced, and recently decommissioned keys
 should be retained in this inactive list.
+
+As these keys are only published, an entry may also be the public half of a retired
+key, in PEM format.
+
+When ``OIDC_RSA_PRIVATE_KEY`` is set, the ``oauth2_provider.E009`` system check also covers
+this list, in the commands named under ``OIDC_RSA_PRIVATE_KEY``: an entry that is not an RSA
+key in PEM format is reported as an error. If the check did not run, or was skipped, the key
+is left out of the jwks_uri document, which is then sent with ``Cache-Control: no-store``
+instead of being cached for ``OIDC_JWKS_MAX_AGE_SECONDS``.
+
+Anything that can be iterated more than once is accepted, such as a list, a tuple or a set.
+``None`` and an empty string mean no inactive keys. A single key must still be put in a
+list: a string or bytes value is reported as E009 and left out of the document, and so is an
+iterator or a generator, which could only be read once.
 
 OIDC_JWKS_MAX_AGE_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~
