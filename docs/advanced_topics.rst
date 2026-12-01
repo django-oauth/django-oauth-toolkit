@@ -288,6 +288,9 @@ through an egress proxy that enforces the same rules, a custom fetcher must:
 * verify the TLS certificate against the hostname;
 * not follow redirects;
 * bound the whole fetch with one deadline across every address tried, and cap the response size.
+  A socket or ``urllib3`` read timeout is not such a deadline: it applies to each read and
+  restarts whenever a byte arrives, so a server that sends its response one byte at a time is
+  never timed out by it.
 
 A CIMD fetcher must also keep two things the default does before and after the request:
 
@@ -301,7 +304,48 @@ A CIMD fetcher must also keep two things the default does before and after the r
 unread response to a callback. ``safe_fetch.read_json_document()`` applies the status, media type,
 size and JSON-object checks to a response; a transport error while it reads the body is raised as
 the ``urllib3`` exception, for the fetcher to convert. A fetcher that only changes one step can
-reuse the rest.
+reuse the rest. ``fetch_https_document()`` enforces its deadline on the socket urllib3 hands to the
+``SSLContext`` it is given, through ``SSLContext.wrap_socket()``. urllib3's own connection classes all
+wrap their sockets that way, so a process-wide ``urllib3.HTTPSConnectionPool.ConnectionCls``
+override still applies and keeps the deadline. One that makes its TLS connection some other way,
+without that context's ``wrap_socket()``, leaves the fetch without its deadline; the fetch still
+runs, and logs a warning from ``oauth2_provider.core.safe_fetch`` saying so (at ``WARNING`` the
+first time in a process, then at ``DEBUG``). A deployment that needs such a transport replaces the
+fetcher.
+
+A fetcher with its own transport (through an egress proxy, say) can bound it with
+``oauth2_provider.core.deadline.DeadlineWatchdog``, which ``fetch_https_document()`` uses. Create
+one with the time left, hand it each socket the fetch opens, and cancel it when the fetch ends;
+used as a context manager, it is cancelled on leaving the block. At the deadline it shuts the
+watched sockets down in both directions, which wakes a read or write blocked on them, and
+``cancel()`` then reports that it did, so the caller knows an error, or a response that ended
+early, came from the cut-off:
+
+.. code-block:: python
+
+    from oauth2_provider.core.deadline import DeadlineWatchdog
+
+    with DeadlineWatchdog(timeout) as watchdog:  # seconds left for the whole fetch
+        try:
+            sock = socket.create_connection((validated_ip, 443), timeout=timeout)
+            watchdog.watch(sock)  # the plain socket, before TLS wraps it
+            with ssl_context.wrap_socket(sock, server_hostname=hostname) as tls:
+                tls.sendall(request)
+                response = read_response(tls)
+        except OSError as exc:
+            if watchdog.cancel():
+                raise FetchError("timed out") from exc
+            raise
+    if watchdog.cancel():
+        # The response was read to its end only after the deadline: it may be truncated.
+        raise FetchError("timed out")
+
+Watch the plain socket before wrapping it: a TLS socket cannot be duplicated, which is how the
+watchdog shuts the connection down. ``cancel()`` reports whether the watchdog fired, not whether
+the time has run out; firing happens on a shared thread, so compare your own clock against the
+budget if you need the latter. The timeout must be finite (``ValueError`` otherwise), and creating
+a watchdog raises ``RuntimeError`` if its thread cannot be started. One daemon thread fires every
+pending deadline in the process and exits after 30 idle seconds.
 
 Relaxing a rule should be narrow and explicit. Allow named hosts rather than whole address ranges,
 and keep TLS verification on (trust a private CA instead of disabling it), as the conformance

@@ -208,7 +208,10 @@ Settings
     ``"*"``.
 
 ``CIMD_FETCH_TIMEOUT_SECONDS`` (default ``5``)
-    Connect and read timeout for the metadata fetch.
+    Total time allowed for the metadata fetch, across every address the host resolves to.
+    Connecting, the TLS handshake and reading the response are cut off when it runs out. Time
+    spent resolving the host counts against it, though a lookup is only as bounded as the system
+    resolver.
 
 ``CIMD_MAX_DOCUMENT_SIZE`` (default ``16384``)
     Maximum accepted document size in bytes. The draft recommends metadata documents stay around
@@ -282,7 +285,8 @@ Client key retrieval
 
 Denial of service
     Because a fetch happens on first sight of a URL, a flood of distinct bad URLs could otherwise tie
-    up workers. This is bounded by the tight ``CIMD_FETCH_TIMEOUT_SECONDS`` (connect, read, and total),
+    up workers. This is bounded by the tight ``CIMD_FETCH_TIMEOUT_SECONDS`` (a wall-clock deadline for
+    the whole fetch),
     the ``CIMD_MAX_CONCURRENT_FETCHES`` in-flight cap (excess requests fail fast), and the
     ``CIMD_FAILURE_BACKOFF_SECONDS`` per-URL backoff that suppresses repeated fetches of a failing URL.
     A document refused by the server's authentication-method policy (described above) is fetched

@@ -260,6 +260,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   swapped Application model, so run `makemigrations` for your app (no data step is needed). The
   demo IdP's login page (`tests/app/idp`) shows them too, for the OpenID certification
   `oidcc-registration-logo-uri`, `-policy-uri` and `-tos-uri` review modules.
+* `oauth2_provider.core.deadline.DeadlineWatchdog`, a wall-clock deadline for blocking socket
+  operations. Create one with the time left, hand it each plain socket the operation opens with
+  `watch()` (before wrapping it in TLS), and `cancel()` it in a `finally`; at the deadline it shuts
+  the watched sockets down in both directions, waking a blocked read or write, and `cancel()`
+  reports whether it did. Unlike a socket timeout it cannot be extended by a peer sending one byte
+  at a time. The SSRF-hardened fetch uses it (see Fixed); all pending deadlines in a process are
+  fired by one shared daemon thread.
+
 ### Changed
 * #1928 `REQUEST_APPROVAL_PROMPT = "force"` (the default) and `approval_prompt=force` no longer
   apply to a request with `prompt=none`, which must not show the consent page (OpenID Connect Core
@@ -775,6 +783,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming the RFC 7591 metadata, explaining that the secret cannot be recovered and a new client must
   be registered. It was refused before too, but with an error naming the model fields
   `client_secret` and `hash_client_secret`.
+* The SSRF-hardened fetch of client-controlled URLs (Client ID Metadata Documents, RFC 7523
+  `jwks_uri`, OIDC `request_uri`) is now bounded in wall-clock time by its timeout
+  (`CIMD_FETCH_TIMEOUT_SECONDS`, `CLIENT_ASSERTION_JWKS_FETCH_TIMEOUT_SECONDS`,
+  `OIDC_REQUEST_URI_FETCH_TIMEOUT_SECONDS`). urllib3 applies its timeout to each socket read and
+  restarts it whenever a byte arrives, so a server sending its headers or body one byte at a time
+  could hold a worker far past the timeout. `oauth2_provider.core.safe_fetch.fetch_https_document()`
+  now shuts the connection down when the deadline passes and raises the caller's error. Time
+  spent resolving the host now also counts against the timeout, so a slow resolver leaves less of
+  it for the fetch. The deadline is enforced by the new shared helper
+  `oauth2_provider.core.deadline.DeadlineWatchdog`, whose single daemon thread
+  (`oauth2_provider-deadline-watchdog`) fires every pending deadline in the process and exits 30
+  seconds after the last one; on Python 3.12 and later, a process that forks before then triggers
+  Python's `DeprecationWarning` about forking a multi-threaded process (hidden by the default
+  warning filters, shown under pytest or with warnings enabled).
 
 ### Security
 * #1451 The token introspection endpoint could be called by a caller that had not really

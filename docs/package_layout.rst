@@ -71,6 +71,7 @@ Package map
         scopes, exceptions, utils, http, compat, signals, checks,
         bcp (RFC 9700 best-current-practice gates),
         safe_fetch (SSRF-hardened HTTPS fetching),
+        deadline (wall-clock deadline for blocking socket operations),
         rfc7523 (client-assertion protocol constant, shared by AS/RS/client),
         backends_oauthlib, views.py (OAuthLibCoreMixin — shared view base)
       authorization_server/     provider side
