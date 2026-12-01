@@ -9,7 +9,12 @@ The ``oauth2_provider.E009`` system check and ``JwksInfoView`` read both setting
 these functions, so they agree on what is usable.
 """
 
+from array import array
+from collections import UserString
+from collections.abc import Iterator
+
 from cryptography.exceptions import UnsupportedAlgorithm
+from django.utils.functional import Promise
 from jwcrypto import jwk
 from jwcrypto.common import JWException
 
@@ -42,17 +47,23 @@ def rsa_jwk_from_pem(pem_string: object, *, private: bool) -> jwk.JWK:
 
 def inactive_rsa_keys(value: object) -> list:
     """
-    The entries of ``OIDC_RSA_PRIVATE_KEYS_INACTIVE``, from any collection of keys.
-    ``None`` means there are none.
+    The entries of ``OIDC_RSA_PRIVATE_KEYS_INACTIVE``, from anything that can be iterated
+    more than once. ``None``, an empty string and empty bytes mean there are none.
 
-    Raises :class:`ValueError` when *value* is not a collection, such as a single key given
-    as a string, which would otherwise be read one character at a time.
+    Raises :class:`ValueError` naming the type for a value that would not be read as a
+    list of keys: a single key given as text or as bytes, which would be read one
+    character at a time; an iterator or a generator, which the first reader would use up,
+    leaving nothing for the next one; and a value that cannot be iterated.
     """
-    if value is None:
+    if value is None or (isinstance(value, (str, bytes)) and not value):
         return []
-    if isinstance(value, (str, bytes)):
-        raise ValueError(f"not a {type(value).__name__}")
+    if isinstance(value, _TEXT_OR_BINARY) or isinstance(value, Iterator):
+        raise ValueError(f"not {type(value).__name__}")
     try:
         return list(value)
     except TypeError:
-        raise ValueError(f"not a {type(value).__name__}") from None
+        raise ValueError(f"not {type(value).__name__}") from None
+
+
+# One string or one run of bytes. Promise is a Django lazy string, such as `lazystr()`.
+_TEXT_OR_BINARY = (str, bytes, bytearray, memoryview, array, UserString, Promise)

@@ -1,5 +1,9 @@
+from array import array
+from collections import UserString, deque
+
 import pytest
 from django.urls import reverse
+from django.utils.functional import lazystr
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
@@ -7,6 +11,7 @@ from .rsa_keys import (
     UNUSABLE_INACTIVE_RSA_KEYS,
     UNUSABLE_RSA_PRIVATE_KEYS,
     USABLE_RSA_PRIVATE_KEYS,
+    ReiterableKeys,
     rsa_public_pem,
 )
 
@@ -92,7 +97,14 @@ class TestJwksInfoViewKeys(TestCase):
 
     def test_inactive_keys_in_any_collection(self):
         usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
-        for value in ((usable,), {usable}, frozenset([usable])):
+        for value in (
+            (usable,),
+            {usable},
+            frozenset([usable]),
+            deque([usable]),
+            {"retired": usable}.values(),
+            ReiterableKeys([usable]),
+        ):
             with self.subTest(type(value).__name__):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
                 with self.assertNoLogs("oauth2_provider", level="ERROR"):
@@ -100,25 +112,41 @@ class TestJwksInfoViewKeys(TestCase):
                 self.assertEqual([key["kid"] for key in keys], [ACTIVE_KID, INACTIVE_KID])
 
     def test_no_inactive_keys(self):
-        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = None
-        with self.assertNoLogs("oauth2_provider", level="ERROR"):
-            response = self.get()
-        self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
-        self.assertCachedFor(response, self.oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS)
+        for value in (None, "", b""):
+            with self.subTest(value=value):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                with self.assertNoLogs("oauth2_provider", level="ERROR"):
+                    response = self.get()
+                self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
+                self.assertCachedFor(response, self.oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS)
 
     def test_inactive_keys_that_are_not_a_collection(self):
-        # A single PEM string would otherwise be read one character at a time, logging an
-        # error for each of them on every request.
+        # A single PEM string, in the types that hold text or bytes, would otherwise be read
+        # one character at a time, logging an error for each of them on every request. An
+        # iterator would be empty from the second request on, with nothing logged.
         pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
-        for value in (pem, pem.encode(), 12345):
+        for value in (
+            pem,
+            pem.encode(),
+            bytearray(pem.encode()),
+            memoryview(pem.encode()),
+            array("B", pem.encode()),
+            lazystr(pem),
+            UserString(pem),
+            12345,
+            (key for key in [pem]),
+            iter([pem]),
+        ):
             with self.subTest(type(value).__name__):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
-                with self.assertLogs("oauth2_provider", level="ERROR") as logs:
-                    response = self.get()
-                self.assertEqual(len(logs.output), 1)
-                self.assertNotIn(pem.splitlines()[1], logs.output[0])
-                self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
-                self.assertNotCached(response)
+                for _request in range(2):
+                    with self.assertLogs("oauth2_provider", level="ERROR") as logs:
+                        response = self.get()
+                    self.assertEqual(len(logs.output), 1)
+                    self.assertIn(f"it must be a list of keys, not {type(value).__name__}", logs.output[0])
+                    self.assertNotIn(pem.splitlines()[1], logs.output[0])
+                    self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
+                    self.assertNotCached(response)
 
     def test_a_complete_document_is_cached(self):
         response = self.get()
