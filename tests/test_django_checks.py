@@ -1,4 +1,6 @@
 import warnings
+from array import array
+from collections import UserString, deque
 from datetime import timedelta
 
 import pytest
@@ -6,6 +8,7 @@ from django.core import checks
 from django.core.management import call_command
 from django.core.management.base import SystemCheckError
 from django.test import override_settings
+from django.utils.functional import lazystr
 
 from oauth2_provider.authorization_server.oidc.server import Server
 from oauth2_provider.core.checks import (
@@ -26,6 +29,7 @@ from .rsa_keys import (
     UNUSABLE_INACTIVE_RSA_KEYS,
     UNUSABLE_RSA_PRIVATE_KEYS,
     USABLE_RSA_PRIVATE_KEYS,
+    ReiterableKeys,
     rsa_public_pem,
 )
 
@@ -443,30 +447,90 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
                 self.assertEqual(self._messages(), [])
 
     def test_inactive_keys_in_any_collection_pass(self):
-        # The JWKS view publishes the keys of any collection, so the check accepts them too.
+        # The JWKS view publishes the keys of anything it can iterate again on the next
+        # request, so the check accepts them too.
         usable = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
-        for value in ([usable], (usable,), {usable}, frozenset([usable])):
+        for value in (
+            [usable],
+            (usable,),
+            {usable},
+            frozenset([usable]),
+            deque([usable]),
+            {"retired": usable}.values(),
+            ReiterableKeys([usable]),
+        ):
             with self.subTest(type(value).__name__):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
                 self.assertEqual(self._messages(), [])
 
     def test_no_inactive_keys_passes(self):
-        # The JWKS view treats None as no inactive keys.
-        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = None
-        self.assertEqual(self._messages(), [])
+        # The JWKS view treats None as no inactive keys, and an empty string as it always did.
+        for value in (None, "", b""):
+            with self.subTest(value=value):
+                self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                self.assertEqual(self._messages(), [])
 
     def test_inactive_keys_that_are_not_a_collection_are_an_error(self):
+        # One message for the setting, never one for each character, byte or item.
         pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEY
-        for value, type_name in ((pem, "str"), (pem.encode(), "bytes"), (12345, "int")):
+        for value, type_name in (
+            (pem, "str"),
+            (pem.encode(), "bytes"),
+            (bytearray(pem.encode()), "bytearray"),
+            (memoryview(pem.encode()), "memoryview"),
+            (array("B", pem.encode()), "array"),
+            (lazystr(pem), "__proxy__"),
+            (UserString(pem), "UserString"),
+            (12345, "int"),
+            ((key for key in [pem]), "generator"),
+            (iter([pem]), "list_iterator"),
+        ):
             with self.subTest(type_name):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
                 (message,) = self._messages()
                 self.assertEqual(
                     message.msg,
                     "OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'] must be a list of keys, "
-                    f"not a {type_name}.",
+                    f"not {type_name}.",
                 )
-                self.assertIn("in a list", message.hint)
+                self.assertEqual(
+                    message.hint,
+                    'Put the keys in a list, even a single one: ["-----BEGIN PRIVATE KEY-----..."].',
+                )
+
+    def test_an_iterator_of_inactive_keys_is_reported_without_being_used_up(self):
+        # Under `runserver` the check and the JWKS view run in the same process: a check that
+        # iterated a generator would leave the view an empty one, and nothing would say so.
+        pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        keys = (key for key in [pem])
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = keys
+        self.assertEqual(len(self._messages()), 1)
+        self.assertEqual(list(keys), [pem])
+
+    def test_the_whole_message(self):
+        inactive = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = rsa_public_pem()
+        self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = [inactive, UNUSABLE_RSA_PRIVATE_KEYS["ec"]()]
+        active_message, inactive_message = self._messages()
+        self.assertEqual(
+            active_message.msg,
+            "OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEY'] is not a usable RSA private key: it is a public key.",
+        )
+        self.assertEqual(
+            active_message.hint,
+            "Set it to an unencrypted RSA private key in PEM format, such as the output of "
+            "`openssl genrsa -out oidc.key 4096`.",
+        )
+        self.assertEqual(
+            inactive_message.msg,
+            "OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'][1] is not a usable RSA key: "
+            "its key type is EC, not RSA.",
+        )
+        self.assertEqual(
+            inactive_message.hint,
+            "Set it to an unencrypted RSA private key in PEM format, such as the output of "
+            "`openssl genrsa -out oidc.key 4096`, or to the public half of a retired one.",
+        )
 
     def test_key_of_another_type_names_it(self):
         self.oauth2_settings.OIDC_RSA_PRIVATE_KEY = UNUSABLE_RSA_PRIVATE_KEYS["ec"]()

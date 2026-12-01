@@ -586,7 +586,7 @@ def validate_oidc_rsa_private_keys(
         return []
 
     def error(setting: str, reason: object, *, private: bool) -> checks.Error:
-        kind = "an RSA private key" if private else "an RSA key"
+        kind = "RSA private key" if private else "RSA key"
         return checks.Error(
             f"OAUTH2_PROVIDER{setting} is not a usable {kind}: {reason}.",
             hint=(

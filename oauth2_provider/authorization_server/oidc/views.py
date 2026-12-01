@@ -162,7 +162,7 @@ class JwksInfoView(OIDCOnlyMixin, View):
         # Publish the keys that can be used rather than fail the whole document, but do not
         # let it be cached as the key set: a relying party would stop verifying ID Tokens
         # signed with a missing key until it expires. The `oauth2_provider.E009` system
-        # check reports the same settings at startup.
+        # check reports the same settings in the commands that run system checks.
         complete = True
         if oauth2_settings.OIDC_RSA_PRIVATE_KEY:
             # The active key signs ID Tokens; an inactive one is only published.

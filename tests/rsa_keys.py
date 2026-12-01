@@ -68,6 +68,17 @@ UNUSABLE_RSA_PRIVATE_KEYS = {
     "not_a_string": lambda: 12345,
 }
 
+
+class ReiterableKeys:
+    """Keys that can be iterated any number of times and are nothing else, as a QuerySet is."""
+
+    def __init__(self, keys):
+        self._keys = keys
+
+    def __iter__(self):
+        return iter(self._keys)
+
+
 # An inactive key is only published, never used to sign, so its public half is enough.
 UNUSABLE_INACTIVE_RSA_KEYS = {
     name: build for name, build in UNUSABLE_RSA_PRIVATE_KEYS.items() if name != "rsa_public_key"
