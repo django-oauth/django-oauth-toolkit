@@ -13,7 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Fixed -->
 <!-- ### Security -->
 
-## [unreleased]
+## [3.4.2] - 2026-12-03
+
+This release makes the **device authorization grant (RFC 8628) work with oauthlib 4.0.1**, which
+broke it: since oauthlib 4.0.1 was released on 2026-10-31, both the device authorization endpoint
+and the token endpoint's device code polls have failed with HTTP 500. With oauthlib 4.0.1 and
+later, some device flow errors change (an unknown `device_code` is now `invalid_grant`, and a scope
+the application may not use is now `invalid_scope`), so if you use the device flow, read
+**"Upgrading to 3.4.2"** in the Upgrading guide. Nothing changes for deployments that do not use
+the device flow, and there are no migrations.
+
 ### Fixed
 * #1950 The device authorization grant (RFC 8628) works with oauthlib 4.0.1, which broke it in two
   places. The device authorization endpoint answered every request with HTTP 500, because oauthlib
