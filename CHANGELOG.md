@@ -436,16 +436,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an encrypted key, or a key of another type (EC, Ed25519, DSA, SM2). The active key must also
   be private, since it signs ID Tokens; an inactive key may be the public half of a retired key.
   It also reports an `OIDC_RSA_PRIVATE_KEYS_INACTIVE` that is not a collection of keys, such as a
-  single key given as a string or as bytes, or a generator. The inactive keys are checked only
-  when `OIDC_RSA_PRIVATE_KEY` is set, as the JWKS endpoint only publishes them then. E009 is an
-  error, so a deployment with such a value now stops at `manage.py check`, `migrate` and
-  `runserver` instead of failing at runtime, where the JWKS endpoint answered HTTP 500 for every
-  client, or published an EC key with `alg: RS256`. A WSGI or ASGI server does not run system
+  single key given as a string or as bytes, or an iterator that can be read only once: a
+  generator, `map`, `filter`, `zip`, `iter()`, `itertools.chain` or a file object. A setting such
+  as `map(str.strip, env.split(","))` published its keys on master only until the first request
+  in each process used it up; it is now reported, so put the keys in a list. The inactive keys
+  are checked only when `OIDC_RSA_PRIVATE_KEY` is set, as the JWKS endpoint only publishes them
+  then. E009 is an error, so a deployment with such a value now stops at `manage.py check`,
+  `migrate` and `runserver` instead of failing at runtime, where the JWKS endpoint answered
+  HTTP 500 for every client, or published an EC key with `alg: RS256`. A WSGI or ASGI server does not run system
   checks when it starts. The JWKS endpoint now leaves each such key out with one error log line,
   keeps publishing the keys that can be used, and sends that document with
   `Cache-Control: no-store`, so it is not cached as the key set.
-  `OIDC_RSA_PRIVATE_KEYS_INACTIVE = None` now means no inactive keys instead of HTTP 500; an
-  empty string still does.
+  `OIDC_RSA_PRIVATE_KEYS_INACTIVE = None`, and a string or bytes value that is empty or only
+  whitespace, now mean no inactive keys. An empty value already did; `None` and a blank value
+  answered HTTP 500.
   `cryptography`, already required by `jwcrypto`, is now a declared dependency.
 * #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Issuing the
   token moves the grant to the new `used` status (migration `0033`; a swapped `DeviceGrant` model

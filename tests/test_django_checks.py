@@ -464,8 +464,26 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
                 self.assertEqual(self._messages(), [])
 
     def test_no_inactive_keys_passes(self):
-        # The JWKS view treats None as no inactive keys, and an empty string as it always did.
-        for value in (None, "", b""):
+        # None, and a value that holds no key (empty or only whitespace, in any of the types
+        # that hold text or bytes), mean no inactive keys. On master each empty one already
+        # gave no keys; a blank one answered HTTP 500.
+        for value in (
+            None,
+            "",
+            b"",
+            bytearray(),
+            memoryview(b""),
+            array("B"),
+            lazystr(""),
+            UserString(""),
+            " ",
+            b" \n",
+            bytearray(b"\t"),
+            memoryview(b" "),
+            array("B", b" "),
+            lazystr("  "),
+            UserString(" \n"),
+        ):
             with self.subTest(value=value):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
                 self.assertEqual(self._messages(), [])
@@ -479,11 +497,12 @@ class OIDCRSAPrivateKeysCheckTestCase(TestCase):
             (bytearray(pem.encode()), "bytearray"),
             (memoryview(pem.encode()), "memoryview"),
             (array("B", pem.encode()), "array"),
-            (lazystr(pem), "__proxy__"),
+            (lazystr(pem), "lazy string"),
             (UserString(pem), "UserString"),
             (12345, "int"),
             ((key for key in [pem]), "generator"),
             (iter([pem]), "list_iterator"),
+            (map(str.strip, [pem]), "map"),
         ):
             with self.subTest(type_name):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value

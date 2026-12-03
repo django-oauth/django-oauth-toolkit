@@ -48,22 +48,41 @@ def rsa_jwk_from_pem(pem_string: object, *, private: bool) -> jwk.JWK:
 def inactive_rsa_keys(value: object) -> list:
     """
     The entries of ``OIDC_RSA_PRIVATE_KEYS_INACTIVE``, from anything that can be iterated
-    more than once. ``None``, an empty string and empty bytes mean there are none.
+    more than once. ``None``, and a string or bytes value that is empty or only
+    whitespace, mean there are none.
 
     Raises :class:`ValueError` naming the type for a value that would not be read as a
     list of keys: a single key given as text or as bytes, which would be read one
-    character at a time; an iterator or a generator, which the first reader would use up,
-    leaving nothing for the next one; and a value that cannot be iterated.
+    character at a time; an iterator, such as a generator or what ``map`` returns, which
+    the first reader would use up, leaving nothing for the next one; and a value that
+    cannot be iterated.
     """
-    if value is None or (isinstance(value, (str, bytes)) and not value):
+    if value is None:
         return []
-    if isinstance(value, _TEXT_OR_BINARY) or isinstance(value, Iterator):
-        raise ValueError(f"not {type(value).__name__}")
+    if isinstance(value, _TEXT_OR_BINARY):
+        if not _as_text_or_bytes(value).strip():
+            return []
+        raise ValueError(f"not {_type_name(value)}")
+    if isinstance(value, Iterator):
+        raise ValueError(f"not {_type_name(value)}")
     try:
         return list(value)
     except TypeError:
-        raise ValueError(f"not {type(value).__name__}") from None
+        raise ValueError(f"not {_type_name(value)}") from None
 
 
 # One string or one run of bytes. Promise is a Django lazy string, such as `lazystr()`.
 _TEXT_OR_BINARY = (str, bytes, bytearray, memoryview, array, UserString, Promise)
+
+
+def _as_text_or_bytes(value: object) -> str | bytes:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    if isinstance(value, array):
+        return value.tobytes()
+    return str(value)
+
+
+def _type_name(value: object) -> str:
+    # A lazy string's class is Django's internal `__proxy__`, which tells an operator nothing.
+    return "lazy string" if isinstance(value, Promise) else type(value).__name__

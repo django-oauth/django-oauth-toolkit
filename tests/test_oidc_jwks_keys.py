@@ -112,7 +112,26 @@ class TestJwksInfoViewKeys(TestCase):
                 self.assertEqual([key["kid"] for key in keys], [ACTIVE_KID, INACTIVE_KID])
 
     def test_no_inactive_keys(self):
-        for value in (None, "", b""):
+        # None, and a value that holds no key (empty or only whitespace, in any of the types
+        # that hold text or bytes), mean no inactive keys. On master each empty one already
+        # gave no keys; a blank one answered HTTP 500.
+        for value in (
+            None,
+            "",
+            b"",
+            bytearray(),
+            memoryview(b""),
+            array("B"),
+            lazystr(""),
+            UserString(""),
+            " ",
+            b" \n",
+            bytearray(b"\t"),
+            memoryview(b" "),
+            array("B", b" "),
+            lazystr("  "),
+            UserString(" \n"),
+        ):
             with self.subTest(value=value):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
                 with self.assertNoLogs("oauth2_provider", level="ERROR"):
@@ -125,25 +144,26 @@ class TestJwksInfoViewKeys(TestCase):
         # one character at a time, logging an error for each of them on every request. An
         # iterator would be empty from the second request on, with nothing logged.
         pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
-        for value in (
-            pem,
-            pem.encode(),
-            bytearray(pem.encode()),
-            memoryview(pem.encode()),
-            array("B", pem.encode()),
-            lazystr(pem),
-            UserString(pem),
-            12345,
-            (key for key in [pem]),
-            iter([pem]),
+        for value, type_name in (
+            (pem, "str"),
+            (pem.encode(), "bytes"),
+            (bytearray(pem.encode()), "bytearray"),
+            (memoryview(pem.encode()), "memoryview"),
+            (array("B", pem.encode()), "array"),
+            (lazystr(pem), "lazy string"),
+            (UserString(pem), "UserString"),
+            (12345, "int"),
+            ((key for key in [pem]), "generator"),
+            (iter([pem]), "list_iterator"),
+            (map(str.strip, [pem]), "map"),
         ):
-            with self.subTest(type(value).__name__):
+            with self.subTest(type_name):
                 self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
                 for _request in range(2):
                     with self.assertLogs("oauth2_provider", level="ERROR") as logs:
                         response = self.get()
                     self.assertEqual(len(logs.output), 1)
-                    self.assertIn(f"it must be a list of keys, not {type(value).__name__}", logs.output[0])
+                    self.assertTrue(logs.output[0].endswith(f"it must be a list of keys, not {type_name}"))
                     self.assertNotIn(pem.splitlines()[1], logs.output[0])
                     self.assertEqual([key["kid"] for key in response.json()["keys"]], [ACTIVE_KID])
                     self.assertNotCached(response)

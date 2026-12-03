@@ -818,9 +818,11 @@ is left out of the jwks_uri document, which is then sent with ``Cache-Control: n
 instead of being cached for ``OIDC_JWKS_MAX_AGE_SECONDS``.
 
 Anything that can be iterated more than once is accepted, such as a list, a tuple or a set.
-``None`` and an empty string mean no inactive keys. A single key must still be put in a
-list: a string or bytes value is reported as E009 and left out of the document, and so is an
-iterator or a generator, which could only be read once.
+``None``, and a string or bytes value that is empty or only whitespace (a lazy string and a
+``bytearray`` count as such), mean no inactive keys. Any other string or bytes value is
+reported as E009 and left out of the document, since a single key must still be put in a
+list, and so is an iterator, such as a generator or what ``map``, ``filter`` or ``zip``
+return, which could only be read once.
 
 OIDC_JWKS_MAX_AGE_SECONDS
 ~~~~~~~~~~~~~~~~~~~~~~~~~
