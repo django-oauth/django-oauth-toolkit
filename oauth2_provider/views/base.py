@@ -16,9 +16,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic import FormView, View
 from oauthlib.oauth2.rfc6749.errors import CustomOAuth2Error
-from oauthlib.oauth2.rfc8628 import errors as rfc8628_errors
 
-from ..compat import login_not_required
+from ..compat import OAUTHLIB_VALIDATES_DEVICE_CODE, login_not_required
 from ..exceptions import OAuthToolkitError
 from ..forms import AllowForm
 from ..http import OAuth2ResponseRedirect
@@ -27,6 +26,7 @@ from ..oauth2_validators import is_valid_resource_uri
 from ..scopes import get_scopes_backend
 from ..settings import oauth2_settings
 from ..signals import app_authorized
+from ..utils import device_grant_error
 from .mixins import OAuthLibMixin
 
 
@@ -513,6 +513,32 @@ class TokenView(OAuthLibMixin, View):
     def device_flow_token_response(
         self, request: http.HttpRequest, device_code: str, *args, **kwargs
     ) -> http.HttpResponse:
+        if not OAUTHLIB_VALIDATES_DEVICE_CODE:
+            # oauthlib before 4.0.1 issues a token for whatever device_code it is handed,
+            # so the grant's status has to be checked here first. From 4.0.1 on, oauthlib
+            # asks OAuth2Validator.validate_device_code from the token request built below,
+            # which also binds the code to the authenticated client, so this check would
+            # only duplicate it (and answer an unknown code differently).
+            error_response = self._device_grant_error_response(device_code)
+            if error_response is not None:
+                return error_response
+
+        url, headers, body, status = self.create_token_response(request)
+        response = http.JsonResponse(data=json.loads(body), status=status)
+
+        if status != 200:
+            return response
+
+        for k, v in headers.items():
+            response[k] = v
+
+        return response
+
+    def _device_grant_error_response(self, device_code: str) -> http.HttpResponse | None:
+        """
+        The error response a poll for ``device_code`` is answered with on oauthlib before
+        4.0.1, or ``None`` when the grant is authorized and the token request can go to oauthlib.
+        """
         device_grant_model = get_device_grant_model()
         try:
             device = device_grant_model.objects.get(device_code=device_code)
@@ -529,12 +555,9 @@ class TokenView(OAuthLibMixin, View):
         # Here we are returning the errors according to
         # https://datatracker.ietf.org/doc/html/rfc8628#section-3.5
         # TODO: "slow_down" error (essentially rate-limiting).
-        if device.status == device.AUTHORIZATION_PENDING:
-            error = rfc8628_errors.AuthorizationPendingError()
-        elif device.status == device.DENIED:
-            error = rfc8628_errors.AccessDenied()
-        elif device.status == device.EXPIRED:
-            error = rfc8628_errors.ExpiredTokenError()
+        error_class = device_grant_error(device)
+        if error_class is not None:
+            error = error_class()
         elif device.status != device.AUTHORIZED:
             # It's technically impossible to get here because we've exhausted
             # all the possible values for status. However, it does act as a
@@ -555,17 +578,7 @@ class TokenView(OAuthLibMixin, View):
                 status=error.status_code,
                 content_type="application/json",
             )
-
-        url, headers, body, status = self.create_token_response(request)
-        response = http.JsonResponse(data=json.loads(body), status=status)
-
-        if status != 200:
-            return response
-
-        for k, v in headers.items():
-            response[k] = v
-
-        return response
+        return None
 
     def post(self, request: http.HttpRequest, *args, **kwargs) -> http.HttpResponse:
         params = request.POST
