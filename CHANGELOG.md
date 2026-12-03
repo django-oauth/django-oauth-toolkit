@@ -421,6 +421,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
+  whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
+  unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming
+  more than 100 audiences, and a correctly signed token whose `jti` is not a UUID, are refused
+  where the lookup they reach would be made. A JSON serialization cannot reach a protected
+  resource over HTTP, because oauthlib only routes a bearer token to `validate_jwt_bearer_token`
+  when it starts with `ey` and has two or four dots, so it is answered on RP-Initiated Logout
+  (`id_token_hint`) and where such a token is handed to the validator directly; the other two are
+  answered on both. As with the tokens #1949 rejects, the answer is an invalid token.
 * #1965 A device grant (RFC 8628) is consumed when the device redeems its `device_code`. Issuing the
   token moves the grant to the new `used` status (migration `0033`; a swapped `DeviceGrant` model
   needs a migration of its own app for the new choice), and a further poll with the same code is

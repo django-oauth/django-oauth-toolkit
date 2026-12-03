@@ -785,6 +785,11 @@ RP-Initiated Logout. If it is removed, or replaced by something that is not a us
 key, while RS256 applications exist, the server rejects those tokens and logs an
 error on the ``oauth2_provider`` logger for each one.
 
+Either way, the token is looked up by its ``aud`` claim, which may name more than one
+application. A token whose ``aud`` names more than 100 audiences is refused before that
+lookup is made: no ID Token this OP issues names that many applications, and the lookup
+would carry a value per audience into the query.
+
 OIDC_RSA_PRIVATE_KEYS_INACTIVE
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Default: ``[]``
