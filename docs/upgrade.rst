@@ -168,6 +168,36 @@ it out.
   (RFC 6749, RFC 7662 and RFC 7009 define those endpoints as
   ``application/x-www-form-urlencoded``), and it is scheduled for removal in 4.0.
 
+Upgrading to 3.4.2
+------------------
+
+3.4.2 only changes the device authorization grant (RFC 8628), to make it work with oauthlib 4.0.1
+(#1950). If you don't use the device flow, install it as usual: there is nothing else to do and
+there are no migrations. If you do, these are the changes your device clients can see:
+
+* **With oauthlib 4.0.1 and later, an unknown ``device_code`` is answered with ``invalid_grant``.**
+  A poll with a ``device_code`` the server does not know, or one issued to another client, now gets
+  HTTP 400 ``invalid_grant`` (RFC 6749 §5.2) instead of HTTP 404 ``device_not_found``, so a device
+  can no longer learn the state of another client's grant. A device client that looks for
+  ``device_not_found`` to stop polling should treat ``invalid_grant`` the same way.
+
+* **With oauthlib 4.0.1 and later, the device authorization endpoint validates ``scope``.** A scope
+  the application may not use, or a whitespace-only ``scope``, is answered with ``invalid_scope``,
+  as the authorization endpoint already did, instead of being stored on the device grant.
+
+* **The token gets the scopes the user approved.** On every oauthlib version, the token issued for
+  a device code carries the scopes stored on the grant. A ``scope`` parameter sent with the poll
+  (RFC 8628 §3.4 defines none) is ignored, and a grant approved without scopes yields a token
+  without scopes instead of the application's default scopes. If your ``OAUTH2_VALIDATOR_CLASS``
+  overrides ``get_default_scopes()``, return ``super()``'s answer while a device code grant is
+  redeemed (``request.device_grant`` is set), or a grant approved without scopes yields a token
+  with your default scopes.
+
+* **With oauthlib 4.0.0 and earlier, an expired device grant gets ``expired_token`` (#1938).** A
+  poll after the grant's deadline now gets ``expired_token`` (RFC 8628 §3.5) instead of
+  ``authorization_pending``, and an authorized grant can no longer be exchanged for tokens after its
+  deadline.
+
 Upgrading to 3.5
 ----------------
 
