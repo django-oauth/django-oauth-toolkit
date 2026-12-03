@@ -362,6 +362,18 @@ For more information, see the `GitHub Docs on forking the repository <https://do
 
 .. note:: we use rebasing, so your pull requests can be fast-forwarded: we avoid *merge commits* in feature branches.
 
+GitHub Actions lockfile
+=======================
+
+:file:`.github/workflows/actions.lock` is GitHub's `workflow dependency lockfile
+<https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles>`_: it records the
+commit every action used by the workflows resolves to, and every action a workflow uses must be present in
+it. After adding a workflow or changing a ``uses:`` line, regenerate the file with the ``actions-lock``
+extension of the GitHub CLI and commit it with your change::
+
+    gh extension install github/gh-actions-lock
+    gh actions-lock
+
 How to get your pull request accepted
 =====================================
 
