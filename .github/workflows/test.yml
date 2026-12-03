@@ -33,12 +33,12 @@ jobs:
       mysql-pr-matrix: ${{ steps.discover.outputs.mysql-pr-matrix }}
       oracle-standalone-matrix: ${{ steps.discover.outputs.oracle-standalone-matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
@@ -209,12 +209,12 @@ jobs:
       matrix: ${{ fromJSON(needs.discover-matrices.outputs.core-matrix) }}
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4.4.0
       with:
         persist-credentials: false
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v5.6.0
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -224,7 +224,7 @@ jobs:
         echo "dir=$(pip cache dir)" >> "$GITHUB_OUTPUT"
 
     - name: Cache
-      uses: actions/cache@v4
+      uses: actions/cache@v4.3.0
       with:
         path: ${{ steps.pip-cache.outputs.dir }}
         key:
@@ -244,7 +244,7 @@ jobs:
     # [testenv:py312-dj52-lite3]); only that cell produces coverage.xml and uploads.
     - name: Upload coverage
       if: matrix.toxenv == 'py312-dj52-lite3'
-      uses: codecov/codecov-action@v5
+      uses: codecov/codecov-action@v5.5.5
       with:
         name: Python ${{ matrix.python-version }}
         use_oidc: true
@@ -253,12 +253,12 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.14'
 
@@ -272,12 +272,12 @@ jobs:
     name: Sphinx Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
@@ -291,12 +291,12 @@ jobs:
     name: Docs Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.14'
 
@@ -310,12 +310,12 @@ jobs:
     name: DOT Check Migrations
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
@@ -329,12 +329,12 @@ jobs:
     name: DOT Migrate Swapped Models
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
@@ -348,12 +348,12 @@ jobs:
     name: DOT Multi-DB Tests (Python 3.12, Django 5.2)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
@@ -371,12 +371,12 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover-matrices.outputs.postgres-standalone-matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -412,12 +412,12 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover-matrices.outputs.postgres-pr-matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -468,12 +468,12 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover-matrices.outputs.mysql-standalone-matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -509,12 +509,12 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover-matrices.outputs.mysql-pr-matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -573,12 +573,12 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.discover-matrices.outputs.oracle-standalone-matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -617,12 +617,12 @@ jobs:
           - "24.x"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up NodeJS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: ${{ matrix.node-version }}
 
@@ -642,17 +642,17 @@ jobs:
     name: OAuth/OIDC E2E Compliance
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
       - name: Set up NodeJS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '22.x'
 
@@ -678,7 +678,7 @@ jobs:
 
       - name: Upload compliance matrix and JUnit report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: oauth-oidc-compliance-matrix
           path: |
@@ -719,12 +719,12 @@ jobs:
           - rp-initiated-logout
           - rp-initiated-logout-dcr
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
 
@@ -760,7 +760,7 @@ jobs:
 
       - name: Upload conformance results and container logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: openid-conformance-suite-${{ matrix.plan }}
           path: tests/openid-conformance-suite/reports/
@@ -782,7 +782,7 @@ jobs:
       # - preferred to after_n_builds so we don't need to update that number every
       #   time we add/remove jobs.
       - name: Notify Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v5.5.5
         with:
           run_command: 'send-notifications'
           use_oidc: true
