@@ -10,6 +10,11 @@ on:
       - "*.x"
   pull_request:
 
+# No job in this workflow writes with its token: the two Codecov jobs declare
+# their own scopes below, every other job only reads the checkout.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

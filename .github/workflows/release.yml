@@ -9,6 +9,8 @@ jobs:
   build:
     if: github.repository == 'django-oauth/django-oauth-toolkit'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # the upload authenticates with PYPI_PUBLISH_TOKEN, the job token only reads the checkout
 
     steps:
       - uses: actions/checkout@v4
