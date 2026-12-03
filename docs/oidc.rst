@@ -193,6 +193,9 @@ a ``post_logout_redirect_uri`` is still validated against it. An ``id_token_hint
 verified is still rejected, and a ``client_id`` given alongside it is still required to match the RP
 the ID Token was issued for.
 
+An ``aud`` claim may name more than one audience, and one that names more than 100 is refused as not
+an ID Token this OP issued. The limit is described under ``OIDC_RSA_PRIVATE_KEY`` in :doc:`settings`.
+
 ``Application.clean()`` validates an application's ``post_logout_redirect_uris`` like its
 ``redirect_uris``: by ``REDIRECT_URI_VALIDATOR`` (by default, against ``ALLOWED_REDIRECT_URI_SCHEMES``)
 and, with ``OIDC_RP_INITIATED_LOGOUT_STRICT_REDIRECT_URIS`` on, by refusing an ``http`` URI for a

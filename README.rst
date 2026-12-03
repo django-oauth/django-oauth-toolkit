@@ -7,8 +7,12 @@ Django OAuth Toolkit
     :target: http://badge.fury.io/py/django-oauth-toolkit
 
 .. image:: https://github.com/django-oauth/django-oauth-toolkit/actions/workflows/test.yml/badge.svg?branch=master&event=push
-   :target: https://github.com/django-oauth/django-oauth-toolkit/actions
-   :alt: GitHub Actions
+   :target: https://github.com/django-oauth/django-oauth-toolkit/actions/workflows/test.yml?query=branch%3Amaster
+   :alt: Tests (master)
+
+.. image:: https://github.com/django-oauth/django-oauth-toolkit/actions/workflows/test.yml/badge.svg?branch=3.4.x&event=push
+   :target: https://github.com/django-oauth/django-oauth-toolkit/actions/workflows/test.yml?query=branch%3A3.4.x
+   :alt: Tests (3.4.x)
 
 .. image:: https://codecov.io/gh/django-oauth/django-oauth-toolkit/branch/master/graph/badge.svg
    :target: https://codecov.io/gh/django-oauth/django-oauth-toolkit

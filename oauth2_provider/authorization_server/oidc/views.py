@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 from django.contrib.auth import logout
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
@@ -311,6 +312,10 @@ def _load_id_token(token: str) -> tuple[AbstractIDToken | None, dict | None]:
 
     try:
         return IDToken.objects.get(jti=claims["jti"]), claims
+    except ValidationError:
+        # `jti` is a UUID field, so a correctly signed token carrying something else was not
+        # issued by this OP: it is not an ID Token, not merely one that is no longer stored.
+        return None, None
     except IDToken.DoesNotExist:
         # The token was verified but is no longer stored, which means the End-User is not logged in with
         # the OP at the requesting RP. This happens once another RP has logged the same user out, as

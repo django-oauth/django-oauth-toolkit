@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 from jwcrypto import jws
 
-from oauth2_provider.oauth2_validators import OAuth2Validator
+from oauth2_provider.oauth2_validators import _MAX_AUDIENCES, OAuth2Validator
 
 
 #: The media type RFC 6749 section 3.2 (and the specs that reuse it) require for the
@@ -71,9 +71,32 @@ def _unsigned_jws(payload: bytes) -> str:
     return ".".join([b64(b'{"alg": "HS256"}'), b64(payload), b64(b"signature")])
 
 
+def _json_serialization(header: dict, payload: object) -> str:
+    """
+    Flattened JSON serialization of a JWS with the given protected header, in which the
+    `payload` member holds the JSON value *payload* itself rather than an encoded one.
+
+    With ``"b64": false`` in the header (:rfc:`7797`), `jwcrypto.jws.JWS` keeps the payload
+    as the JSON type that was sent: the claims arrive as a `str` rather than as the bytes
+    their base64url member decodes to, and a payload of another type is not claims at all.
+    """
+
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+    return json.dumps(
+        {
+            "protected": b64(json.dumps(header).encode()),
+            "payload": payload,
+            "signature": b64(b"signature"),
+        }
+    )
+
+
 NESTED_TOO_DEEP = 100000
 
-# Bearer tokens that cannot be parsed, or whose claims have the wrong shape (#1949).
+# Bearer tokens that cannot be parsed, or whose claims have the wrong shape (#1949), or that no
+# ID Token of this OP can be (#1974).
 MALFORMED_JWTS = {
     "not_a_jws": "abc",
     "payload_not_json": _unsigned_jws(b"not json"),
@@ -95,7 +118,18 @@ MALFORMED_JWTS = {
             "signature": _unsigned_jws(b"").split(".")[2],
         }
     ),
+    # A JSON serialization whose header sets "b64": false keeps the payload as the JSON value
+    # that was sent, and only a string of claims can be read as such (#1974).
+    "json_serialization_payload_not_a_string": _json_serialization({"alg": "HS256", "b64": False}, 5),
+    # More `aud` members than a token naming applications of this OP can carry: the lookup it
+    # becomes would carry a value for every member (#1974).
+    "aud_list_too_long": _unsigned_jws(
+        json.dumps({"aud": [f"client-id-{i}" for i in range(_MAX_AUDIENCES + 1)]}).encode()
+    ),
 }
+
+# The third shape in #1974, a correctly signed token whose `jti` is not a UUID, cannot be collected
+# here: it needs the OP key to sign, so the tests that use it build it.
 
 
 def unsigned_jws_for_audience(client_id: str, compact: bool = True) -> str:

@@ -13,7 +13,7 @@ from urllib.parse import unquote_plus
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.hashers import check_password, identify_hasher
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import IntegrityError, router, transaction
 from django.http import HttpRequest
 from django.utils import dateformat, timezone
@@ -118,11 +118,27 @@ def _peek_unverified_claims(token: str) -> dict | None:
     unverified_token = jws.JWS()
     try:
         unverified_token.deserialize(token)
-        claims = json.loads(unverified_token.objects["payload"].decode("utf-8"))
+        payload = unverified_token.objects["payload"]
+        if isinstance(payload, str):
+            # A JSON serialization whose header sets "b64": false leaves the payload as the
+            # JSON string that was sent, not as the bytes it encodes.
+            payload = payload.encode("utf-8")
+        if not isinstance(payload, bytes):
+            # The same header also lets the payload be any other JSON type, such as a number.
+            return None
+        claims = json.loads(payload.decode("utf-8"))
     except (JWException, ValueError, KeyError, UnicodeDecodeError, RecursionError):
         # RecursionError: JSON nested deeper than the parser can follow.
         return None
     return claims if isinstance(claims, dict) else None
+
+
+#: The most `aud` members a token may carry. No ID Token this OP issues names this many
+#: applications, so a token that does is not one of ours, and its `aud` would only cost the
+#: client lookup a bound parameter per member. A backend that binds every value refuses a
+#: lookup that long: SQLite accepts 32766 of them (999 on older builds). So the list is
+#: refused before the lookup is made, whichever backend serves it.
+_MAX_AUDIENCES = 100
 
 
 def _is_usable_audience(audience: object) -> bool:
@@ -133,7 +149,7 @@ def _is_usable_audience(audience: object) -> bool:
     on both (PostgreSQL refuses a NUL with `DataError`).
     """
     audiences = [audience] if isinstance(audience, str) else audience
-    if not isinstance(audiences, list) or not audiences:
+    if not isinstance(audiences, list) or not audiences or len(audiences) > _MAX_AUDIENCES:
         return False
     try:
         for aud in audiences:
@@ -1637,8 +1653,9 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             # Every ID Token this OP issues has a jti. A verified JWT without one is
             # another JWT signed with the OP key, such as a signed UserInfo response.
             return IDToken.objects.get(jti=claims["jti"])
-        except (JWException, JWTExpired, ValueError, KeyError, IDToken.DoesNotExist):
+        except (JWException, JWTExpired, ValueError, KeyError, IDToken.DoesNotExist, ValidationError):
             # ValueError: `jwt.JWT` only reads the compact serialization.
+            # ValidationError: `jti` is a UUID field, and a signed token may carry anything.
             return None
 
     def _get_key_for_token(self, token: str) -> jwk.JWK | None:
@@ -1686,11 +1703,16 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                 )
             return None
 
-    def _get_client_by_audience(self, audience):
+    def _get_client_by_audience(self, audience: str | list[str]) -> AbstractApplication | None:
         """
         Load a client by the aud claim in a JWT.
         aud may be multi-valued, if your provider makes it so.
         This function is separate to allow further customization.
+
+        At most `_MAX_AUDIENCES` members are passed in: an `aud` listing more of them is
+        refused before this is reached, since no ID Token this OP issues names that many
+        applications, and the lookup it would become passes the database one bound parameter
+        per member. An override that turns an `aud` into its own query inherits that limit.
         """
         if isinstance(audience, str):
             audience = [audience]
