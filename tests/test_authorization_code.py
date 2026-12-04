@@ -2529,6 +2529,43 @@ class TestAuthorizationCodeTokenView(BaseAuthorizationCodeTokenView):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_basic_auth_grant_consumed_concurrently(self):
+        """
+        Request an access token using an authorization code that a concurrent request
+        redeems while this one is being validated
+        """
+        self.client.login(username="test_user", password="123456")
+        auth_headers = get_basic_auth_header(self.application.client_id, CLEARTEXT_SECRET)
+
+        # The concurrent request redeems the code after validate_code, so the grant is gone by
+        # get_code_challenge, or after get_code_challenge, so it is gone by confirm_redirect_uri.
+        cases = ("validate_code", "get_code_challenge")
+        for consumed_after in cases:
+            with self.subTest(consumed_after=consumed_after):
+                authorization_code = self.get_auth()
+                validator_method = getattr(OAuth2Validator, consumed_after)
+
+                def call_then_consume(validator, *args, **kwargs):
+                    result = validator_method(validator, *args, **kwargs)
+                    Grant.objects.filter(code=authorization_code).delete()
+                    return result
+
+                token_request_data = {
+                    "grant_type": "authorization_code",
+                    "code": authorization_code,
+                    "redirect_uri": "http://example.org",
+                }
+                with mock.patch.object(
+                    OAuth2Validator, consumed_after, autospec=True, side_effect=call_then_consume
+                ):
+                    response = post_form(
+                        self.client, reverse("oauth2_provider:token"), data=token_request_data, **auth_headers
+                    )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(json.loads(response.content.decode("utf-8"))["error"], "invalid_grant")
+                self.assertFalse(AccessToken.objects.exists())
+
     def test_basic_auth_bad_secret(self):
         """
         Request an access token using basic authentication for client authentication
