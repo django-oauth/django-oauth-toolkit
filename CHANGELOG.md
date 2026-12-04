@@ -195,7 +195,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameters comprising the request in an `application/x-www-form-urlencoded` body -- token
   (RFC 6749 §4.1.3, §4.3.2, §4.4.2 and §6), revocation (RFC 7009 §2.1), introspection
   (RFC 7662 §2.1), device authorization (RFC 8628 §3.1) and PAR (RFC 9126 §2.1) -- answer
-  `415 Unsupported Media Type` to a POST sent with any other media type, instead of reaching the
+  HTTP 400 with an `invalid_request` error (RFC 6749 §5.2) to a POST sent with any other media type,
+  instead of reaching the
   view with no parameters at all and reporting a misleading error about a parameter the client did
   send (a JSON token request is currently rejected as `unsupported_grant_type`). Defaults to
   `False`, so nothing changes until you opt in; note that turning it on also rejects
@@ -380,7 +381,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * #657 The `False` default of the new `REQUIRE_FORM_ENCODED_REQUEST_BODY` setting, which is scheduled
   to become `True` in 4.0. Until then a POST body that is not `application/x-www-form-urlencoded` still
   reaches the token, revocation, introspection, device-authorization and PAR endpoints, but each one
-  emits a `DeprecationWarning` and an `oauth2_provider` logger warning naming the coming HTTP 415.
+  emits a `DeprecationWarning` and an `oauth2_provider` logger warning naming the coming rejection.
   Compliant requests emit nothing, so a deployment whose clients already send form-encoded bodies stays
   quiet and the default flip will be a no-op for it. Note that Django's test client sends
   `multipart/form-data` for `client.post(url, data={...})`, so a test suite that posts to these
