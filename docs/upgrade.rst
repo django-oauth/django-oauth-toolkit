@@ -320,6 +320,27 @@ A security fix also changes who the token introspection endpoint answers.
 * **Django 4.2, 5.0 and 5.1 and Python 3.10 are no longer supported (#1944).** Upgrade to Django
   5.2 or newer and Python 3.11 or newer first.
 
+3.5 supports oauthlib 5 and requires an oauthlib below 6.
+
+* **If you stay on 3.4.2 or earlier, pin ``oauthlib<5``.** Those releases accept any oauthlib from
+  3.3.0 up. oauthlib 5 rejects a token, revocation or introspection request whose ``Content-Type``
+  is not ``application/x-www-form-urlencoded``, and those releases pass oauthlib the header the
+  client sent, so clients that post ``multipart/form-data`` and every request read by
+  ``JSONOAuthLibCore`` fail with HTTP 400 ``unsupported_content_type``. Django's test client posts
+  ``multipart/form-data`` for ``client.post(url, data={...})``, so a test suite is likely to show
+  this first.
+
+* **oauthlib 5 rejects some PKCE requests it used to accept.** A ``code_verifier`` must be 43 to 128
+  unreserved characters (RFC 7636 §4.1), and a token request that sends a ``code_verifier`` for an
+  authorization code issued without a ``code_challenge`` is answered with ``invalid_grant``
+  (RFC 9700 §2.1.1). A client that sends either now gets an error.
+
+* **The device authorization endpoint follows ``REQUIRE_FORM_ENCODED_REQUEST_BODY`` like the other
+  covered endpoints** (see :doc:`settings`). oauthlib checked the ``Content-Type`` there itself, so
+  with the setting off a ``multipart/form-data`` request was rejected, and with oauthlib 4.0.0 and
+  earlier so was a form-encoded one with a ``charset`` parameter. Both are now accepted, a
+  multipart request with the deprecation warning the other endpoints give.
+
 .. note::
    For the full, authoritative list of changes in every release — including the releases that
    asked nothing of you and so have no section here — see the :doc:`changelog`.

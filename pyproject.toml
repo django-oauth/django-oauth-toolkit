@@ -36,7 +36,7 @@ dependencies = [
 	"django >= 5.2",
 	"requests >= 2.13.0",
 	"urllib3 >= 1.26",
-	"oauthlib >= 3.3.0",
+	"oauthlib >= 3.3.0, < 6",
 	"jwcrypto >= 1.5.0",
 ]
 

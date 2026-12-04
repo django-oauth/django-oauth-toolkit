@@ -1,7 +1,8 @@
 import json
 import warnings
 from collections.abc import Collection
-from urllib.parse import urlparse, urlunparse
+from typing import Any
+from urllib.parse import parse_qsl, urlparse, urlunparse
 
 from django.http import HttpRequest
 from oauthlib import oauth2
@@ -21,6 +22,7 @@ from oauth2_provider.authorization_server.response_types import (
 from oauth2_provider.core.bcp import bcp_compliant
 from oauth2_provider.core.exceptions import FatalClientError, OAuthToolkitError
 from oauth2_provider.core.utils import add_iss_to_redirect
+from oauth2_provider.core.views import FORM_URLENCODED_MEDIA_TYPE
 from oauth2_provider.settings import oauth2_settings
 
 
@@ -72,16 +74,28 @@ class OAuthLibCore:
         """
         return None
 
-    def _extract_params(self, request):
+    def _extract_params(self, request: HttpRequest) -> tuple[str, str, str, dict[str, Any]]:
         """
         Extract parameters from the Django request object.
         Such parameters will then be passed to OAuthLib to build its own
         Request object. The body should be encoded using OAuthLib urlencoded.
+
+        The body is built from the parameters Django parsed (``extract_body``), not
+        passed through, so for a POST the ``Content-Type`` header oauthlib receives
+        describes that ``application/x-www-form-urlencoded`` body rather than the one
+        the client sent. oauthlib checks the header at the device authorization
+        endpoint and, from 5.0, at the token, revocation and introspection endpoints
+        too; given the client's header it would reject a multipart body Django had
+        already parsed. Which media types reach these endpoints is decided by
+        ``REQUIRE_FORM_ENCODED_REQUEST_BODY`` (``FormEncodedRequestMixin``), alike on
+        every oauthlib version.
         """
         uri = self._get_escaped_full_path(request)
         http_method = request.method
         headers = self.extract_headers(request)
         body = urlencode(self.extract_body(request))
+        if http_method == "POST":
+            headers["Content-Type"] = FORM_URLENCODED_MEDIA_TYPE
         return uri, http_method, body, headers
 
     def extract_headers(self, request):
@@ -137,7 +151,7 @@ class OAuthLibCore:
         """
         return getattr(self.server, "response_types", None) or ()
 
-    def validate_authorization_request(self, request):
+    def validate_authorization_request(self, request: HttpRequest) -> tuple[list[str], dict[str, Any]]:
         """
         A wrapper method that calls validate_authorization_request on `server_class` instance.
 
@@ -151,9 +165,24 @@ class OAuthLibCore:
             registered = self._registered_response_types()
             parsed = urlparse(uri)
             query = canonicalize_response_type_parameter(parsed.query, registered)
+            body = canonicalize_response_type_parameter(body, registered)
+            # A response type that must use the fragment defaults to it, as in
+            # create_authorization_response. Make that default explicit here too:
+            # oauthlib 5 applies the grant's own default response mode before it calls
+            # OAuth2Validator.validate_response_type, which cannot tell a default from a
+            # requested mode. A response_type no grant is registered for is handled by
+            # the code grant, whose default is query, so its error would be rendered as
+            # an unsupported response mode instead of redirected.
+            params = parse_qsl(query, keep_blank_values=True) + parse_qsl(body, keep_blank_values=True)
+            response_types = [value for name, value in params if name == "response_type"]
+            if (
+                len(response_types) == 1
+                and response_type_requires_fragment(response_types[0])
+                and all(name != "response_mode" for name, _ in params)
+            ):
+                query = f"{query}&response_mode=fragment" if query else "response_mode=fragment"
             if query != parsed.query:
                 uri = urlunparse(parsed._replace(query=query))
-            body = canonicalize_response_type_parameter(body, registered)
             scopes, credentials = self.server.validate_authorization_request(
                 uri, http_method=http_method, body=body, headers=headers
             )

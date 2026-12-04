@@ -616,6 +616,12 @@ parameters at all (Django only populates ``request.POST`` for form-encoded and m
 bodies), which surfaces as a misleading error about a parameter the client did send -- a JSON
 token request, for instance, is rejected as ``unsupported_grant_type``.
 
+This setting alone decides which media types these endpoints accept, whichever oauthlib version is
+installed. The toolkit hands oauthlib the parameters Django parsed, re-encoded as an
+``application/x-www-form-urlencoded`` body and labelled as one, so oauthlib's own ``Content-Type``
+checks (at the device authorization endpoint, and from oauthlib 5 at the token, revocation and
+introspection endpoints) see a form-encoded request.
+
 PAR_ENABLED
 ~~~~~~~~~~~
 Default: ``True``
