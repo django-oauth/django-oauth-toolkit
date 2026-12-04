@@ -274,7 +274,11 @@ class TestOAuthLibCoreResponseTypeOrdering(TestCase):
         OAuthLibCore(server).validate_authorization_request(request)
 
         (call,) = server.calls
-        self.assertTrue(call["uri"].endswith("?client_id=abc&response_type=code%20id_token&state=a%2Bb"))
+        self.assertTrue(
+            call["uri"].endswith(
+                "?client_id=abc&response_type=code%20id_token&state=a%2Bb&response_mode=fragment"
+            )
+        )
 
     def test_validate_authorization_request_rewrites_a_pushed_body(self):
         server = RecordingServer(self.registered)
@@ -312,8 +316,60 @@ class TestOAuthLibCoreResponseTypeOrdering(TestCase):
         core.create_authorization_response(request, [], credentials, allow=True)
 
         validate_call, create_call = server.calls
-        self.assertTrue(validate_call["uri"].endswith("?response_type=id_token+code"))
+        self.assertTrue(validate_call["uri"].endswith("?response_type=id_token+code&response_mode=fragment"))
         self.assertEqual(create_call["credentials"]["response_type"], "id_token code")
+
+
+class TestOAuthLibCoreFragmentResponseModeDefault(TestCase):
+    """
+    A response type that returns tokens in the front channel defaults to the fragment
+    response mode, and validate_authorization_request hands oauthlib that default
+    explicitly, as create_authorization_response does. oauthlib 5 applies a grant's own
+    default before OAuth2Validator.validate_response_type sees the request, and the code
+    grant's default (query) would otherwise read as a requested mode it must refuse.
+    """
+
+    factory = RequestFactory()
+    registered = {"code": None, "token": None, "code id_token": None}
+
+    def validated_uri(self, request):
+        server = RecordingServer(self.registered)
+        OAuthLibCore(server).validate_authorization_request(request)
+        (call,) = server.calls
+        return call["uri"]
+
+    def test_fragment_default_is_made_explicit(self):
+        for response_type in ("token", "code id_token", "id_token code code"):
+            with self.subTest(response_type=response_type):
+                request = self.factory.get(
+                    "/o/authorize/", {"client_id": "abc", "response_type": response_type}
+                )
+
+                self.assertTrue(self.validated_uri(request).endswith("&response_mode=fragment"))
+
+    def test_requested_response_mode_is_kept(self):
+        request = self.factory.get(
+            "/o/authorize/", {"client_id": "abc", "response_type": "token", "response_mode": "query"}
+        )
+
+        uri = self.validated_uri(request)
+
+        self.assertIn("response_mode=query", uri)
+        self.assertNotIn("response_mode=fragment", uri)
+
+    def test_query_response_type_is_unchanged(self):
+        request = self.factory.get("/o/authorize/", {"client_id": "abc", "response_type": "code"})
+
+        self.assertNotIn("response_mode", self.validated_uri(request))
+
+    def test_response_mode_in_a_pushed_body_is_kept(self):
+        request = post_form(
+            self.factory,
+            "/o/par/",
+            {"client_id": "abc", "response_type": "code id_token", "response_mode": "form_post"},
+        )
+
+        self.assertNotIn("response_mode", self.validated_uri(request))
 
 
 class TestOAuthLibCore(TestCase):

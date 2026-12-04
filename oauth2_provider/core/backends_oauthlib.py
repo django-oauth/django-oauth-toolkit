@@ -2,7 +2,7 @@ import json
 import warnings
 from collections.abc import Collection
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qsl, urlparse, urlunparse
 
 from django.http import HttpRequest
 from oauthlib import oauth2
@@ -151,7 +151,7 @@ class OAuthLibCore:
         """
         return getattr(self.server, "response_types", None) or ()
 
-    def validate_authorization_request(self, request):
+    def validate_authorization_request(self, request: HttpRequest) -> tuple[list[str], dict[str, Any]]:
         """
         A wrapper method that calls validate_authorization_request on `server_class` instance.
 
@@ -165,9 +165,24 @@ class OAuthLibCore:
             registered = self._registered_response_types()
             parsed = urlparse(uri)
             query = canonicalize_response_type_parameter(parsed.query, registered)
+            body = canonicalize_response_type_parameter(body, registered)
+            # A response type that must use the fragment defaults to it, as in
+            # create_authorization_response. Make that default explicit here too:
+            # oauthlib 5 applies the grant's own default response mode before it calls
+            # OAuth2Validator.validate_response_type, which cannot tell a default from a
+            # requested mode. A response_type no grant is registered for is handled by
+            # the code grant, whose default is query, so its error would be rendered as
+            # an unsupported response mode instead of redirected.
+            params = parse_qsl(query, keep_blank_values=True) + parse_qsl(body, keep_blank_values=True)
+            response_types = [value for name, value in params if name == "response_type"]
+            if (
+                len(response_types) == 1
+                and response_type_requires_fragment(response_types[0])
+                and all(name != "response_mode" for name, _ in params)
+            ):
+                query = f"{query}&response_mode=fragment" if query else "response_mode=fragment"
             if query != parsed.query:
                 uri = urlunparse(parsed._replace(query=query))
-            body = canonicalize_response_type_parameter(body, registered)
             scopes, credentials = self.server.validate_authorization_request(
                 uri, http_method=http_method, body=body, headers=headers
             )
