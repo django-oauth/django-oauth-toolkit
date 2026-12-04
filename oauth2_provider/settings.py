@@ -143,7 +143,7 @@ DEFAULTS = {
     # Whether the endpoints that take the parameters comprising the request in an
     # ``application/x-www-form-urlencoded`` body (token, revocation, introspection,
     # device authorization and PAR) reject a POST sent with any other media type, with
-    # HTTP 415. Defaults to ``False`` so upgrading does not break clients sending the
+    # an HTTP 400 invalid_request error. Defaults to ``False`` so upgrading does not break clients sending the
     # bodies previously accepted (multipart, or JSON via the deprecated
     # JSONOAuthLibCore backend). That default is deprecated and scheduled to become
     # ``True`` in 4.0; while it is ``False`` each non-compliant body warns.

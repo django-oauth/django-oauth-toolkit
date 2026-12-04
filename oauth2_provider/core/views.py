@@ -77,8 +77,13 @@ class FormEncodedRequestMixin:
 
     def form_encoded_body_error(self, request: HttpRequest) -> JsonResponse | None:
         """
-        Return a ``415 Unsupported Media Type`` response for a request whose body is not
+        Return an ``invalid_request`` error response for a request whose body is not
         form-encoded, or ``None`` when the request may proceed.
+
+        The status is HTTP 400 (Bad Request): these endpoints report errors in the format
+        of :rfc:`6749#section-5.2` (:rfc:`7009#section-2.2.1`, :rfc:`8628#section-3.2`,
+        :rfc:`9126#section-2.3`), which answers a malformed request with 400 and
+        ``invalid_request`` rather than with HTTP 415.
 
         While ``REQUIRE_FORM_ENCODED_REQUEST_BODY`` is ``False`` a non-compliant body
         proceeds, but warns that it will not once the default flips in 4.0.
@@ -105,7 +110,8 @@ class FormEncodedRequestMixin:
                 f"{detail} The request is currently allowed to proceed because "
                 'OAUTH2_PROVIDER["REQUIRE_FORM_ENCODED_REQUEST_BODY"] is False; this '
                 "default is scheduled to change to True in django-oauth-toolkit 4.0, "
-                "after which such a request is rejected with HTTP 415. Set "
+                "after which such a request is rejected with an HTTP 400 invalid_request "
+                "error. Set "
                 'OAUTH2_PROVIDER["REQUIRE_FORM_ENCODED_REQUEST_BODY"] to True to adopt '
                 "the compliant behavior now."
             )
@@ -113,7 +119,7 @@ class FormEncodedRequestMixin:
             log.warning(message)
             return None
 
-        return JsonResponse({"error": "invalid_request", "error_description": detail}, status=415)
+        return JsonResponse({"error": "invalid_request", "error_description": detail}, status=400)
 
 
 class OAuthLibCoreMixin:
