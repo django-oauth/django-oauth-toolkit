@@ -60,6 +60,40 @@ class TestOAuthLibCoreBackend(TestCase):
         self.assertNotIn("username=john", body)
         self.assertNotIn("password=123456", body)
 
+    def test_post_content_type_describes_the_forwarded_body(self):
+        """
+        The body handed to oauthlib is re-encoded from the parameters Django parsed, so
+        its Content-Type is form-encoded whatever the client sent. oauthlib 5 checks the
+        header at the token, revocation and introspection endpoints, and would otherwise
+        reject a multipart body Django had already parsed.
+        """
+        request = self.factory.post("/o/token/", {"grant_type": "password", "username": "john"})
+        self.assertTrue(request.content_type.startswith("multipart/form-data"))
+
+        uri, http_method, body, headers = self.oauthlib_core._extract_params(request)
+
+        self.assertEqual(headers["Content-Type"], "application/x-www-form-urlencoded")
+        self.assertIn("grant_type=password", body)
+
+    def test_empty_post_body_is_forwarded_as_form_encoded(self):
+        """
+        A body Django does not parse reaches oauthlib as an empty form, as before, so the
+        error the client gets is unchanged while REQUIRE_FORM_ENCODED_REQUEST_BODY is off.
+        """
+        request = self.factory.post("/o/token/", "{}", content_type="application/json")
+
+        uri, http_method, body, headers = self.oauthlib_core._extract_params(request)
+
+        self.assertEqual(body, "")
+        self.assertEqual(headers["Content-Type"], "application/x-www-form-urlencoded")
+
+    def test_get_headers_are_forwarded_unchanged(self):
+        request = self.factory.get("/o/introspect/", {"token": "abc"})
+
+        uri, http_method, body, headers = self.oauthlib_core._extract_params(request)
+
+        self.assertNotIn("Content-Type", headers)
+
 
 UserModel = get_user_model()
 ApplicationModel = get_application_model()
@@ -195,6 +229,8 @@ class TestJSONOAuthLibCoreBackend(TestCase):
         self.assertIn("grant_type=password", body)
         self.assertIn("username=john", body)
         self.assertIn("password=123456", body)
+        # The JSON body is forwarded re-encoded as a form, and labelled as one.
+        self.assertEqual(headers["Content-Type"], "application/x-www-form-urlencoded")
 
     def test_instantiation_emits_deprecation_warning(self):
         # JSONOAuthLibCore is deprecated (removal tracked in #1773): reading JSON

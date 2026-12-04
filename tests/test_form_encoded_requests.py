@@ -223,6 +223,63 @@ class TestFormEncodingEnforced(BaseTest):
         self.assertEqual(response.status_code, 404)
 
 
+class TestDeviceAuthorizationFollowsTheSetting(BaseTest):
+    """
+    oauthlib checks the Content-Type itself at the device authorization endpoint, but it
+    receives the header describing the form-encoded body the toolkit forwards, so this
+    endpoint follows the setting like the others, on every oauthlib version.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.device_application = Application.objects.create(
+            name="test_form_encoding_device_app",
+            user=cls.dev_user,
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_DEVICE_CODE,
+        )
+
+    def setUp(self):
+        super().setUp()
+        self.oauth2_settings.OAUTH_DEVICE_VERIFICATION_URI = "example.com/device"
+
+    def device_authorization_request(self, **kwargs):
+        return self.client.post(reverse("oauth2_provider:device-authorization"), **kwargs)
+
+    def test_multipart_body_is_accepted_while_not_enforced(self):
+        self.oauth2_settings.REQUIRE_FORM_ENCODED_REQUEST_BODY = False
+
+        with self.assertWarns(DeprecationWarning):
+            response = self.device_authorization_request(
+                data={"client_id": self.device_application.client_id}
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("device_code", response.json())
+
+    def test_charset_parameter_is_accepted(self):
+        self.oauth2_settings.REQUIRE_FORM_ENCODED_REQUEST_BODY = True
+
+        response = self.device_authorization_request(
+            data=urlencode({"client_id": self.device_application.client_id}),
+            content_type=f"{FORM_ENCODED}; charset=UTF-8",
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_multipart_body_is_rejected_when_enforced(self):
+        self.oauth2_settings.REQUIRE_FORM_ENCODED_REQUEST_BODY = True
+
+        response = self.device_authorization_request(data={"client_id": self.device_application.client_id})
+
+        # The gate's rejection, not oauthlib's: it names the media type received.
+        self.assertNotEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["error"], "invalid_request")
+        self.assertIn("got multipart/form-data", body["error_description"])
+
+
 @pytest.mark.usefixtures("oauth2_settings")
 @pytest.mark.oauth2_settings(presets.DCR_SETTINGS)
 class TestDynamicClientRegistrationIsNotCovered(TestCase):

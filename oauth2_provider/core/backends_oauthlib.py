@@ -1,6 +1,7 @@
 import json
 import warnings
 from collections.abc import Collection
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 from django.http import HttpRequest
@@ -21,6 +22,7 @@ from oauth2_provider.authorization_server.response_types import (
 from oauth2_provider.core.bcp import bcp_compliant
 from oauth2_provider.core.exceptions import FatalClientError, OAuthToolkitError
 from oauth2_provider.core.utils import add_iss_to_redirect
+from oauth2_provider.core.views import FORM_URLENCODED_MEDIA_TYPE
 from oauth2_provider.settings import oauth2_settings
 
 
@@ -72,16 +74,28 @@ class OAuthLibCore:
         """
         return None
 
-    def _extract_params(self, request):
+    def _extract_params(self, request: HttpRequest) -> tuple[str, str, str, dict[str, Any]]:
         """
         Extract parameters from the Django request object.
         Such parameters will then be passed to OAuthLib to build its own
         Request object. The body should be encoded using OAuthLib urlencoded.
+
+        The body is built from the parameters Django parsed (``extract_body``), not
+        passed through, so for a POST the ``Content-Type`` header oauthlib receives
+        describes that ``application/x-www-form-urlencoded`` body rather than the one
+        the client sent. oauthlib checks the header at the device authorization
+        endpoint and, from 5.0, at the token, revocation and introspection endpoints
+        too; given the client's header it would reject a multipart body Django had
+        already parsed. Which media types reach these endpoints is decided by
+        ``REQUIRE_FORM_ENCODED_REQUEST_BODY`` (``FormEncodedRequestMixin``), alike on
+        every oauthlib version.
         """
         uri = self._get_escaped_full_path(request)
         http_method = request.method
         headers = self.extract_headers(request)
         body = urlencode(self.extract_body(request))
+        if http_method == "POST":
+            headers["Content-Type"] = FORM_URLENCODED_MEDIA_TYPE
         return uri, http_method, body, headers
 
     def extract_headers(self, request):
