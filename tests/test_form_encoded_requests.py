@@ -273,11 +273,8 @@ class TestDeviceAuthorizationFollowsTheSetting(BaseTest):
 
         response = self.device_authorization_request(data={"client_id": self.device_application.client_id})
 
-        # The gate's rejection, not oauthlib's: it names the media type received.
-        self.assertNotEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["error"], "invalid_request")
-        self.assertIn("got multipart/form-data", body["error_description"])
+        self.assertRejectedByGate(response)
+        self.assertIn("multipart/form-data", response.json()["error_description"])
 
 
 @pytest.mark.usefixtures("oauth2_settings")
