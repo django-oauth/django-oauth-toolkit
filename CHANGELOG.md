@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 ### Added
+* Support for oauthlib 5 (oauthlib/oauthlib#1005). oauthlib 5 rejects a token, revocation or
+  introspection request whose `Content-Type` is not `application/x-www-form-urlencoded`. The toolkit
+  hands oauthlib a body re-encoded from the parameters Django parsed, so it now sends the
+  `Content-Type` of that body, and `REQUIRE_FORM_ENCODED_REQUEST_BODY` alone decides which media
+  types these endpoints accept. Before, multipart requests and every request read by
+  `JSONOAuthLibCore` failed with HTTP 400 `unsupported_content_type` on oauthlib 5, whatever the
+  setting. oauthlib 5 also applies a grant's default `response_mode` while validating an
+  authorization request, before `OAuth2Validator.validate_response_type` runs, so the toolkit now
+  passes the fragment default of a response type that returns tokens in the front channel
+  explicitly, as it already did when creating the response. Without it, a `response_type` such as
+  `id_token code code`, which no grant is registered for, was rendered as an unsupported response
+  mode (HTTP 400) instead of being redirected with `unauthorized_client`. A new CI cell,
+  `py313-dj52-lite3-oauthlib5`, runs the suite against oauthlib 5. See `docs/upgrade.rst` for the
+  oauthlib 5 changes clients can see.
 * #1946 Support for Django 6.1. The PostgreSQL, MySQL and Oracle CI checks move from Django 6.0
   to 6.1, so they now cover Django 5.2 and 6.1.
 * #1902 ID Tokens can carry the `acr` claim (OpenID Connect Core 1.0 §2), reported by the new
@@ -262,6 +276,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   demo IdP's login page (`tests/app/idp`) shows them too, for the OpenID certification
   `oidcc-registration-logo-uri`, `-policy-uri` and `-tos-uri` review modules.
 ### Changed
+* oauthlib must be below 6. oauthlib 5 was a breaking release two months after 4.0, so the toolkit
+  declares the major versions it has been tested with rather than accepting any future one.
+* The device authorization endpoint follows `REQUIRE_FORM_ENCODED_REQUEST_BODY` like the other
+  covered endpoints. oauthlib checked the `Content-Type` there itself, so with the setting off a
+  `multipart/form-data` request was rejected, and with oauthlib 4.0.0 and earlier so was a
+  form-encoded one with a `charset` parameter. Both are now accepted, a multipart request with the
+  deprecation warning the other endpoints give.
 * #1928 `REQUEST_APPROVAL_PROMPT = "force"` (the default) and `approval_prompt=force` no longer
   apply to a request with `prompt=none`, which must not show the consent page (OpenID Connect Core
   1.0 §3.1.2.1). Such a request is now answered from remembered consent, an unexpired access token

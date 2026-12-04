@@ -484,7 +484,7 @@ requires-dist = [
     { name = "jwcrypto", specifier = ">=1.5.0" },
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "myst-parser", marker = "extra == 'docs'" },
-    { name = "oauthlib", specifier = ">=3.3.0" },
+    { name = "oauthlib", specifier = ">=3.3.0,<6" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pytest-cov", marker = "extra == 'dev'" },
