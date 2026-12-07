@@ -549,7 +549,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
         code: str,
         redirect_uri: str,
         client: AbstractApplication,
-        request: OauthlibRequest,
+        request: OauthlibRequest | None = None,
         *args,
         **kwargs,
     ) -> bool:
@@ -562,7 +562,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
         return grant.redirect_uri_allowed(redirect_uri)
 
     def _get_grant_for_token_request(
-        self, code: str, client: AbstractApplication, request: OauthlibRequest
+        self, code: str, client: AbstractApplication, request: OauthlibRequest | None
     ) -> AbstractGrant:
         """
         Load the ``Grant`` whose ``code`` the token request redeems.
