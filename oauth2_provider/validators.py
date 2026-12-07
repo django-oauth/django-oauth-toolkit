@@ -28,9 +28,9 @@ class URIValidator(URLValidator):
     # (RFC 3986 §3.2), so exactly one slash follows the scheme component, e.g.
     # "com.example.app:/oauth2redirect".  Requiring a non-slash after "scheme:/"
     # also rejects "scheme:", "scheme://" and the redundant "scheme:///path"
-    # spelling; the latter is a valid absolute-URI (an empty authority) but
-    # aliases with the canonical single-slash form under redirect_to_uri_allowed(),
-    # and RFC 9700 §2.1 requires redirect URIs to match by exact string comparison.
+    # spelling.  The last of those is a valid absolute-URI (an empty authority).
+    # check_redirect_to_uri_allowed() does not treat it as the single-slash form
+    # (RFC 9700 §2.1); registration rejects it so each callback has one spelling.
     authorityless_regex = re.compile(r"^[a-z][a-z0-9\.\-\+]*:/(?!/)[^\s]*\Z", re.IGNORECASE)
 
     # Schemes whose own specifications require an authority component.  A

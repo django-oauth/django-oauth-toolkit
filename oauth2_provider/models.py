@@ -1994,6 +1994,50 @@ def _log_registered_uri_mismatch(
     )
 
 
+def _has_authority(uri: str) -> bool:
+    """
+    Report whether ``uri`` has an authority component, including an empty one.
+
+    ``urlsplit()`` reports ``netloc == ""`` both for ``scheme:/path`` (no
+    authority; the RFC 8252 §7.1 private-use form) and for ``scheme:///path``
+    (an empty authority). RFC 3986 distinguishes the two, and the first colon in
+    an absolute URI is the scheme delimiter, so ``://`` immediately after it is
+    what marks an authority.
+
+    :param uri: absolute URI
+    """
+    colon = uri.find(":")
+    if colon < 0:
+        return False
+    return uri.startswith("//", colon + 1)
+
+
+def _port_spelling(netloc: str) -> Optional[str]:
+    """
+    Return the port text in ``netloc``.
+
+    ``None`` means the port delimiter is absent. ``""`` means a bare colon
+    (``host:`` or ``[::1]:``). ``urlsplit().port`` is ``None`` for both, so it
+    cannot tell an omitted port from an empty one. IPv6 literals are bracketed;
+    a colon inside the brackets is part of the address, not the port.
+
+    :param netloc: ``urlsplit().netloc``, which may still carry userinfo
+    """
+    hostport = netloc.rsplit("@", 1)[-1]
+    if hostport.startswith("["):
+        bracket = hostport.find("]")
+        if bracket < 0:
+            return None
+        tail = hostport[bracket + 1 :]
+        if tail.startswith(":"):
+            return tail[1:]
+        return None
+    _host, separator, port = hostport.partition(":")
+    if separator != ":":
+        return None
+    return port
+
+
 def check_redirect_to_uri_allowed(
     uri: str, allowed_uris: list[str]
 ) -> tuple[bool, list[tuple[Optional[str], str]]]:
@@ -2069,6 +2113,14 @@ def check_redirect_to_uri_allowed(
             reasons.append((allowed_uri, "scheme differs"))
             continue
 
+        # urlsplit() collapses "scheme:/path" and "scheme:///path" onto the same
+        # netloc and path. The three-slash form is an empty authority;
+        # AllowedURIValidator rejects it, and RFC 9700 §2.1 requires the request
+        # to match the registered spelling rather than that alias.
+        if _has_authority(allowed_uri) != _has_authority(uri):
+            reasons.append((allowed_uri, "one URI has an authority and the other does not"))
+            continue
+
         """ check hostname """
         # A private-use URI scheme redirect (RFC 8252 §7.1) has no naming
         # authority, so hostname is None on either side; guard before matching.
@@ -2105,6 +2157,15 @@ def check_redirect_to_uri_allowed(
             or (oauth2_settings.ALLOW_LOCALHOST_LOOPBACK and parsed_allowed_uri.hostname == "localhost")
         )
         """ check port """
+        # .port is None both when the port is omitted and when it is empty
+        # ("https://example.com:/cb"). Those are different URIs (RFC 9700 §2.1).
+        # The RFC 8252 §7.3 loopback exemption below still skips the numeric
+        # comparison: an empty port is not a port number an OS assigned.
+        allowed_port_empty = _port_spelling(parsed_allowed_uri.netloc) == ""
+        uri_port_empty = _port_spelling(parsed_uri.netloc) == ""
+        if allowed_port_empty != uri_port_empty:
+            reasons.append((allowed_uri, "one URI has an empty port and the other does not"))
+            continue
         if not allowed_uri_is_loopback and allowed_uri_port != uri_port:
             reasons.append((allowed_uri, "port differs"))
             continue
