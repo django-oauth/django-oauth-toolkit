@@ -422,6 +422,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #1997 An authorization code redeemed by two token requests at once is answered with
+  `invalid_grant` (RFC 6749 section 5.2), as a reused code is, instead of ending the second request
+  with HTTP 500. A client that retries the code exchange sends such requests. The second could pass
+  `validate_code` while the grant still existed and then find it consumed by the first in
+  `get_code_challenge`, `get_code_challenge_method` or `confirm_redirect_uri`, which raised
+  `Grant.DoesNotExist`. `confirm_redirect_uri` now names the `request` argument that oauthlib passes
+  it positionally.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

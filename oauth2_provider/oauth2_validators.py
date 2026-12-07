@@ -44,6 +44,7 @@ from .core.utils import device_grant_error, jwk_from_pem
 from .models import (
     AbstractAccessToken,
     AbstractApplication,
+    AbstractGrant,
     AbstractIDToken,
     AbstractRefreshToken,
     get_access_token_model,
@@ -542,12 +543,41 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             return request.client.client_type != AbstractApplication.CLIENT_CONFIDENTIAL
         return False
 
-    def confirm_redirect_uri(self, client_id, code, redirect_uri, client, *args, **kwargs):
+    def confirm_redirect_uri(
+        self,
+        client_id: str,
+        code: str,
+        redirect_uri: str,
+        client: AbstractApplication,
+        request: OauthlibRequest | None = None,
+        *args,
+        **kwargs,
+    ) -> bool:
         """
         Ensure the redirect_uri is listed in the Application instance redirect_uris field
+
+        :raises: InvalidGrantError if the grant does not exist.
         """
-        grant = Grant.objects.get(code=code, application=client)
+        grant = self._get_grant_for_token_request(code, client, request)
         return grant.redirect_uri_allowed(redirect_uri)
+
+    def _get_grant_for_token_request(
+        self, code: str, client: AbstractApplication, request: OauthlibRequest | None
+    ) -> AbstractGrant:
+        """
+        Load the ``Grant`` whose ``code`` the token request redeems.
+
+        ``get_code_challenge``, ``get_code_challenge_method`` and ``confirm_redirect_uri`` run after
+        ``validate_code`` found the grant, but a concurrent token request for the same code can
+        consume it in between. The code is then answered as a reused one is, with ``invalid_grant``
+        (RFC 6749 section 5.2), not with a server error.
+
+        :raises: InvalidGrantError if the grant does not exist.
+        """
+        try:
+            return Grant.objects.get(code=code, application=client)
+        except Grant.DoesNotExist:
+            raise errors.InvalidGrantError(request=request)
 
     def invalidate_authorization_code(self, client_id, code, request, *args, **kwargs):
         """
@@ -768,11 +798,11 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
         return oauth2_settings.PKCE_REQUIRED
 
     def get_code_challenge(self, code, request):
-        grant = Grant.objects.get(code=code, application=request.client)
+        grant = self._get_grant_for_token_request(code, request.client, request)
         return grant.code_challenge or None
 
     def get_code_challenge_method(self, code, request):
-        grant = Grant.objects.get(code=code, application=request.client)
+        grant = self._get_grant_for_token_request(code, request.client, request)
         return grant.code_challenge_method or None
 
     def save_authorization_code(self, client_id, code, request, *args, **kwargs):

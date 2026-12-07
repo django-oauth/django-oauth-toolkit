@@ -1594,3 +1594,53 @@ def test_invalidate_authorization_token_returns_invalid_grant_error_when_grant_d
     with pytest.raises(rfc6749_errors.InvalidGrantError):
         validator = OAuth2Validator()
         validator.invalidate_authorization_code(client_id=client_id, code=code, request=request)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_confirm_redirect_uri_returns_invalid_grant_error_when_grant_does_not_exist(application):
+    code = "12345"
+    request = Request("/")
+    request.client = application
+    assert Grant.objects.all().count() == 0
+    with pytest.raises(rfc6749_errors.InvalidGrantError):
+        validator = OAuth2Validator()
+        validator.confirm_redirect_uri(
+            client_id=application.client_id,
+            code=code,
+            redirect_uri="http://example.org",
+            client=application,
+            request=request,
+        )
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_confirm_redirect_uri_without_request_returns_invalid_grant_error_when_grant_does_not_exist(
+    application,
+):
+    code = "12345"
+    assert Grant.objects.all().count() == 0
+    with pytest.raises(rfc6749_errors.InvalidGrantError):
+        validator = OAuth2Validator()
+        validator.confirm_redirect_uri(application.client_id, code, "http://example.org", application)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_get_code_challenge_returns_invalid_grant_error_when_grant_does_not_exist(application):
+    code = "12345"
+    request = Request("/")
+    request.client = application
+    assert Grant.objects.all().count() == 0
+    with pytest.raises(rfc6749_errors.InvalidGrantError):
+        validator = OAuth2Validator()
+        validator.get_code_challenge(code=code, request=request)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_get_code_challenge_method_returns_invalid_grant_error_when_grant_does_not_exist(application):
+    code = "12345"
+    request = Request("/")
+    request.client = application
+    assert Grant.objects.all().count() == 0
+    with pytest.raises(rfc6749_errors.InvalidGrantError):
+        validator = OAuth2Validator()
+        validator.get_code_challenge_method(code=code, request=request)
