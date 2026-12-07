@@ -422,6 +422,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* `check_redirect_to_uri_allowed()` no longer treats an empty authority as the registered
+  redirect URI, and no longer treats an empty port as an omitted one. `urlsplit()` reports an
+  empty netloc for both `com.example.app:/oauth2redirect` (no authority, the form RFC 8252 §7.1
+  specifies) and `com.example.app:///oauth2redirect` (an empty authority), and `.port` is `None`
+  for both `https://example.com/cb` and `https://example.com:/cb`, so a registered URI authorized
+  the other spelling. A request must now match that spelling (RFC 9700 §2.1).
+  `AllowedURIValidator` already rejected the three-slash form at registration. The RFC 8252 §7.3
+  loopback exemption is unchanged: any numeric port on `http://127.0.0.1` or `http://[::1]` still
+  matches a registration that omits the port, including when `ALLOW_LOCALHOST_LOOPBACK` extends
+  that to `localhost`. `ALLOW_URI_WILDCARDS` is unchanged, and a wildcard host does not let an
+  empty port match an omitted one.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

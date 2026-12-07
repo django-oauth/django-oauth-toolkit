@@ -313,11 +313,11 @@ class TestPrivateUseURISchemeValidator(TestCase):
             # No callback target at all.
             "com.example.app:",
             "com.example.app://",
-            # Valid absolute-URIs per RFC 3986 §4.3, but rejected as
-            # non-canonical: "scheme:///path" aliases with the single-slash form
-            # under redirect_to_uri_allowed(), and RFC 9700 §2.1 requires exact
-            # string matching.  "scheme:path" (path-rootless) is not the shape
-            # RFC 8252 §7.1 prescribes.
+            # Valid absolute-URIs per RFC 3986 §4.3, but rejected so each
+            # callback has one spelling. "scheme:///path" is an empty authority;
+            # check_redirect_to_uri_allowed() does not treat it as the
+            # single-slash form (RFC 9700 §2.1). "scheme:path" (path-rootless)
+            # is not the shape RFC 8252 §7.1 prescribes.
             "com.example.app:///oauth2redirect",
             "com.example.app:oauth2redirect",
             # Whitespace is never part of a redirect URI.

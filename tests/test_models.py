@@ -18,7 +18,9 @@ from jwcrypto import jwk
 from oauth2_provider import models as oauth2_models
 from oauth2_provider.models import (
     _format_uri_mismatch_reasons,
+    _has_authority,
     _loggable_uri,
+    _port_spelling,
     check_redirect_to_uri_allowed,
     clear_expired,
     get_access_token_model,
@@ -2116,6 +2118,17 @@ def test_application_origin_allowed_http(oauth2_settings, cors_application):
     assert cors_application.origin_allowed("http://example.com")
 
 
+def test_redirect_uri_spelling_helpers_cover_unparsed_edges():
+    # A string with no scheme delimiter has no authority to compare.
+    assert _has_authority("noscheme") is False
+    # An unclosed IPv6 bracket has no port delimiter after it.
+    assert _port_spelling("[::1") is None
+    # Userinfo is stripped before the port colon is read. The matcher rejects
+    # userinfo before it asks; the helper still has to skip it.
+    assert _port_spelling("user:secret@example.com:8443") == "8443"
+    assert _port_spelling("user:secret@example.com") is None
+
+
 def test_redirect_to_uri_allowed_expects_allowed_uri_list():
     with pytest.raises(ValueError):
         redirect_to_uri_allowed("https://example.com", "https://example.com")
@@ -2142,6 +2155,9 @@ invalid_wildcard_redirect_to_params = [
     ("https://invalid.example.com", ["https://*-partial.example.com"]),
     ("https://x-sitename.netlify.app", ["https://*--sitename.netlify.app"]),
     ("https://evil--othersite.netlify.app", ["https://*--sitename.netlify.app"]),
+    # A wildcard host does not relax the empty-port check. .port is None for
+    # both, so without a spelling check this request would match.
+    ("https://valid.example.com:", ["https://*.example.com"]),
 ]
 
 
@@ -2271,6 +2287,26 @@ exact_redirect_match_params = [
     ("https://evil@example.com/cb", ["https://example.com/cb"], False),
     ("https://user:pw@example.com/cb", ["https://example.com/cb"], False),
     ("https://example.com/cb", ["https://evil@example.com/cb"], False),
+    # urlsplit() reports netloc "" and the same path for "scheme:/path" (no
+    # authority) and "scheme:///path" (empty authority). The registered
+    # single-slash form must not authorize the three-slash request, or the reverse.
+    ("com.example.app:///oauth2redirect", ["com.example.app:/oauth2redirect"], False),
+    ("com.example.app:/oauth2redirect", ["com.example.app:///oauth2redirect"], False),
+    ("com.example.app:///oauth2redirect?x=1", ["com.example.app:/oauth2redirect?x=1"], False),
+    # Two identical spellings still match, including the three-slash form and an
+    # empty port. Tightening the alias must not reject an exact string.
+    ("com.example.app:///oauth2redirect", ["com.example.app:///oauth2redirect"], True),
+    ("com.example.app:/oauth2redirect", ["com.example.app:/oauth2redirect"], True),
+    # .port is None both when the port is omitted and when it is empty.
+    ("https://example.com:/cb", ["https://example.com/cb"], False),
+    ("https://example.com/cb", ["https://example.com:/cb"], False),
+    ("https://example.com:/cb", ["https://example.com:/cb"], True),
+    ("https://[2001:db8::1]:/cb", ["https://[2001:db8::1]/cb"], False),
+    ("https://[2001:db8::1]/cb", ["https://[2001:db8::1]:/cb"], False),
+    # An explicit scheme default is still a different URI from an omitted port.
+    ("https://example.com:443/cb", ["https://example.com/cb"], False),
+    ("http://example.com:80/cb", ["http://example.com/cb"], False),
+    ("https://example.com:8443/cb", ["https://example.com:8443/cb"], True),
 ]
 
 
@@ -2283,8 +2319,13 @@ def test_redirect_to_uri_allowed_loopback_port_exemption_survives_exact_matching
     # RFC 9700 §2.1 carves out "port numbers in localhost redirection URIs of
     # native apps"; RFC 8252 §7.3 requires it.  Exact matching must not undo it.
     assert redirect_to_uri_allowed("http://127.0.0.1:49152/cb", ["http://127.0.0.1/cb"])
+    assert redirect_to_uri_allowed("http://[::1]:49152/cb", ["http://[::1]/cb"])
     # ...but the exemption is only for the port, not for the query.
     assert not redirect_to_uri_allowed("http://127.0.0.1:49152/cb?evil=1", ["http://127.0.0.1/cb"])
+    # An empty port is not a port number the exemption accepts, in either direction.
+    assert not redirect_to_uri_allowed("http://127.0.0.1:/cb", ["http://127.0.0.1/cb"])
+    assert not redirect_to_uri_allowed("http://127.0.0.1/cb", ["http://127.0.0.1:/cb"])
+    assert not redirect_to_uri_allowed("http://[::1]:/cb", ["http://[::1]/cb"])
 
 
 def test_private_use_uri_scheme_redirect_allowed():
@@ -2355,6 +2396,9 @@ mismatch_reason_params = [
     ("https://example.com/other", ["https://example.com/cb"], "path differs"),
     ("https://example.com/cb?a=1", ["https://example.com/cb"], "query component"),
     ("https://example.com/cb?a=2", ["https://example.com/cb?a=1"], "query string differs"),
+    ("com.example.app:///oauth2redirect", ["com.example.app:/oauth2redirect"], "authority"),
+    ("https://example.com:/cb", ["https://example.com/cb"], "empty port"),
+    ("https://example.com/cb", ["https://example.com:/cb"], "empty port"),
 ]
 
 

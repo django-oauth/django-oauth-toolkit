@@ -393,8 +393,10 @@ Native apps using an RFC 8252 §7.1 private-use URI scheme should add that schem
 (e.g. ``["https", "com.example.app"]``) and register the redirect URI in the single-slash
 form the RFC prescribes, ``com.example.app:/oauth2redirect``. A private-use scheme has no
 naming authority, so the single-slash and double-slash spellings are *different* URIs and
-are not interchangeable at request time. The redundant ``com.example.app:///oauth2redirect``
-and the rootless ``com.example.app:oauth2redirect`` are rejected. Schemes that require an
+are not interchangeable at request time. A request for the three-slash spelling
+``com.example.app:///oauth2redirect`` (an empty authority) does not match a registered
+single-slash URI. Registration rejects that spelling and the rootless
+``com.example.app:oauth2redirect``. Schemes that require an
 authority (``http``, ``https``, ``ws``, ``wss``, ``ftp``) must still include a host.
 
 ALLOWED_SCHEMES
@@ -491,7 +493,9 @@ A deliberate no-op is still available, spelled explicitly as a factory returning
     This gates what may be **stored**, not what is accepted at request time. An incoming
     ``redirect_uri`` is still matched against the stored values by exact string comparison per
     :rfc:`9700` section 2.1, which no validator here can relax -- a validator that permits a sloppy
-    URI merely stores a value that never matches.
+    URI merely stores a value that never matches. An empty port (``https://example.com:/cb``) does
+    not match an omitted port (``https://example.com/cb``). The :rfc:`8252` section 7.3 loopback
+    exemption still allows any numeric port on ``http://127.0.0.1`` and ``http://[::1]``.
 
     Conversely, permitting a new **scheme** here is not enough on its own: the scheme is separately
     gated at request time by ``Application.get_allowed_schemes()`` (see
