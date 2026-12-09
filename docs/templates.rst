@@ -6,13 +6,11 @@ A set of templates is provided. These templates range from Django Admin Site alt
 You can override default templates located in ``templates/oauth2_provider`` folder and provide a custom layout.
 To override these templates you just need to create a folder named ``oauth2_provider`` inside your templates folder and, inside this folder, add a file that matches the name of the template you're trying to override.
 
-.. important:
+.. important::
 
-    In ``INSTALLED_APPS`` on ``settings.py``, ``'django.contrib.staticfiles'``, must be before ``'oauth2_provider'``.
-
-.. note:
-
-    Every view provides access only to data belonging to the logged in user who performs the request.
+    If your overrides live in another Django app, list that app before
+    ``oauth2_provider`` in ``INSTALLED_APPS`` so Django's app directories
+    template loader finds your templates first.
 
 The templates available are:
 
@@ -44,9 +42,11 @@ The blocks defined in it are:
 - ``css`` inside the head;
 - ``content`` in the body.
 
-.. note:
+.. note::
 
-    See ` Django docs on template inheritance <https://docs.djangoproject.com/en/dev/ref/templates/language/#template-inheritance>`_ for more information on the use of blocks.
+    See the Django documentation on
+    `template inheritance <https://docs.djangoproject.com/en/stable/ref/templates/language/#template-inheritance>`_
+    for more information on the use of blocks.
 
 .. _default-stylesheet:
 
@@ -230,6 +230,10 @@ default stylesheet.
 Management
 ----------
 The management templates are Django Admin Site alternatives to manage the Apps.
+
+.. note::
+
+    Users can manage only their own applications and access tokens through these views.
 
 
 Application
