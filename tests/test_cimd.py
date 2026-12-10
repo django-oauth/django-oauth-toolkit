@@ -1274,6 +1274,16 @@ def test_host_allowlist_permission_rejects_hostless_url(oauth2_settings):
     assert HostAllowlistCIMDPermission().has_permission(None, "https:///path-only") is False
 
 
+@pytest.mark.parametrize(
+    "client_id",
+    ["https://[::1/client", "https://client[.example.com/c", "https://client\u2100.example.com/c"],
+)
+def test_host_allowlist_permission_rejects_unparsable_url(oauth2_settings, client_id):
+    # urlparse() raises ValueError for these authorities; the client_id comes from the request.
+    oauth2_settings.CIMD_ALLOWED_HOSTS = ["*"]
+    assert HostAllowlistCIMDPermission().has_permission(None, client_id) is False
+
+
 @pytest.mark.django_db(databases="__all__")
 def test_resolve_with_host_allowlist(cimd_enabled):
     cimd_enabled.CIMD_REGISTRATION_PERMISSION_CLASSES = (HostAllowlistCIMDPermission,)

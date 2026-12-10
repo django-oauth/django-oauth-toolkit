@@ -26,6 +26,7 @@ from oauth2_provider.models import (
     get_grant_model,
     get_id_token_model,
     get_refresh_token_model,
+    is_origin_allowed,
     redirect_to_uri_allowed,
     refresh_token_expire_timedelta,
 )
@@ -2176,6 +2177,28 @@ def test_redirect_to_uri_allowed_malformed_port_is_a_mismatch():
     assert not redirect_to_uri_allowed("https://rp.example.com:abc/bye", allowed)
     assert not redirect_to_uri_allowed("http://127.0.0.1:99999/cb", ["http://127.0.0.1/cb"])
     assert not redirect_to_uri_allowed("http://127.0.0.1/cb", ["http://127.0.0.1:abc/cb"])
+
+
+# urlsplit() raises ValueError for these authorities instead of returning a result.
+UNPARSABLE_URIS = ["http://[::1/cb", "https://rp[.example.com/bye", "https://rp\u2100.example.com/bye"]
+
+
+@pytest.mark.parametrize("bad_uri", UNPARSABLE_URIS)
+def test_redirect_to_uri_allowed_unparsable_uri_is_a_mismatch(bad_uri):
+    allowed_ok, reasons = check_redirect_to_uri_allowed(bad_uri, ["https://rp.example.com/bye"])
+    assert not allowed_ok
+    assert reasons == [(None, "the requested URI cannot be parsed")]
+    # A stored entry that cannot be parsed must not raise, nor hide a valid entry after it.
+    assert redirect_to_uri_allowed("https://rp.example.com/bye", [bad_uri, "https://rp.example.com/bye"])
+    allowed_ok, reasons = check_redirect_to_uri_allowed("https://rp.example.com/bye", [bad_uri])
+    assert not allowed_ok
+    assert reasons == [(bad_uri, "the registered URI cannot be parsed and can never match")]
+
+
+@pytest.mark.parametrize("bad_origin", UNPARSABLE_URIS)
+def test_is_origin_allowed_unparsable_origin_is_a_mismatch(bad_origin):
+    assert not is_origin_allowed(bad_origin, ["https://rp.example.com"])
+    assert is_origin_allowed("https://rp.example.com", [bad_origin, "https://rp.example.com"])
 
 
 @pytest.mark.django_db(databases="__all__")

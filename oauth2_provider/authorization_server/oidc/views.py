@@ -427,7 +427,12 @@ class RPInitiatedLogoutView(OIDCLogoutOnlyMixin, FormView):
 
         if not application:
             raise InvalidOIDCClientError()
-        scheme = urlparse(post_logout_redirect_uri)[0]
+        try:
+            scheme = urlparse(post_logout_redirect_uri)[0]
+        except ValueError:
+            # urlparse() refuses some authorities outright, such as an unbalanced or
+            # invalid IPv6 literal or a host that changes under NFKC normalization.
+            raise InvalidOIDCRedirectURIError("The redirect URI could not be parsed.") from None
         if not scheme:
             raise InvalidOIDCRedirectURIError("A Scheme is required for the redirect URI.")
         if oauth2_settings.OIDC_RP_INITIATED_LOGOUT_STRICT_REDIRECT_URIS and (

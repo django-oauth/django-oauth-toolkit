@@ -422,6 +422,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #2000 A URI that `urllib.parse` refuses to split, such as one with an unbalanced or invalid IPv6
+  literal (`http://[::1/bye`) or a host that changes under NFKC normalization, no longer ends the
+  request with HTTP 500. RP-Initiated Logout answers such a `post_logout_redirect_uri` with
+  `invalid_request`; redirect URI matching treats it, requested or stored, as a mismatch; a token
+  request whose `Origin` header is such a URI gets no CORS headers instead of failing after the token
+  was saved; and `HostAllowlistCIMDPermission` refuses such a `client_id`.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

@@ -132,6 +132,27 @@ class TestTokenEndpointCors(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.has_header("Access-Control-Allow-Origin"))
 
+    def test_unparsable_origin(self):
+        """
+        Test that an Origin header urlparse() cannot parse gets no CORS headers
+        instead of failing the token request with HTTP 500
+        """
+        authorization_code = self._get_authorization_code()
+
+        token_request_data = {
+            "grant_type": "authorization_code",
+            "code": authorization_code,
+            "redirect_uri": CLIENT_URI,
+        }
+
+        auth_headers = get_basic_auth_header(self.application.client_id, CLEARTEXT_SECRET)
+        auth_headers["HTTP_ORIGIN"] = "https://[::1"
+        response = post_form(
+            self.client, reverse("oauth2_provider:token"), data=token_request_data, **auth_headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.has_header("Access-Control-Allow-Origin"))
+
     def test_no_origin(self):
         """
         Test that /token endpoint does not have Access-Control-Allow-Origin
