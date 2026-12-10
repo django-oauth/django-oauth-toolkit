@@ -149,7 +149,12 @@ class HostAllowlistCIMDPermission:
     """
 
     def has_permission(self, request, client_id) -> bool:
-        host = urlparse(client_id).hostname
+        try:
+            host = urlparse(client_id).hostname
+        except ValueError:
+            # The client_id comes from the request; urlparse() refuses some
+            # authorities outright, such as an unbalanced IPv6 literal.
+            return False
         return bool(host) and validate_host(host, oauth2_settings.CIMD_ALLOWED_HOSTS or [])
 
 

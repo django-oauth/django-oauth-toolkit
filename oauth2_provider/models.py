@@ -2021,7 +2021,12 @@ def check_redirect_to_uri_allowed(
     # path segment into a separate attribute, so comparing .path alone would let a
     # request smuggle "/cb;evil=1" past a registered "/cb".  urlsplit() leaves the
     # parameters in .path, where they are compared like the rest of it.
-    parsed_uri = urlsplit(uri)
+    try:
+        parsed_uri = urlsplit(uri)
+    except ValueError:
+        # urlsplit() refuses some authorities outright: an unbalanced or invalid
+        # IPv6 literal ("http://[::1/cb"), or a host that changes under NFKC.
+        return False, [(None, "the requested URI cannot be parsed")]
 
     # RFC 6749 section 3.1.2: "The endpoint URI MUST NOT include a fragment
     # component."  Test the raw string rather than .fragment, which is "" both for
@@ -2050,7 +2055,11 @@ def check_redirect_to_uri_allowed(
             reasons.append((allowed_uri, "the registered URI has a fragment and can never match"))
             continue
 
-        parsed_allowed_uri = urlsplit(allowed_uri)
+        try:
+            parsed_allowed_uri = urlsplit(allowed_uri)
+        except ValueError:
+            reasons.append((allowed_uri, "the registered URI cannot be parsed and can never match"))
+            continue
 
         if "@" in parsed_allowed_uri.netloc:
             reasons.append(
@@ -2164,13 +2173,21 @@ def is_origin_allowed(origin, allowed_origins):
     :param allowed_origins: A list of Origin URIs that are allowed
     """
 
-    parsed_origin = urlparse(origin)
+    try:
+        parsed_origin = urlparse(origin)
+    except ValueError:
+        # The Origin header is sent by the caller; urlparse() refuses some
+        # authorities outright, such as an unbalanced IPv6 literal.
+        return False
 
     if parsed_origin.scheme not in oauth2_settings.ALLOWED_SCHEMES:
         return False
 
     for allowed_origin in allowed_origins:
-        parsed_allowed_origin = urlparse(allowed_origin)
+        try:
+            parsed_allowed_origin = urlparse(allowed_origin)
+        except ValueError:
+            continue
         if (
             parsed_allowed_origin.scheme == parsed_origin.scheme
             and parsed_allowed_origin.netloc == parsed_origin.netloc

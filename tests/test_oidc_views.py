@@ -1166,6 +1166,23 @@ def test_rp_initiated_logout_malformed_stored_port_does_not_hide_valid_uri(
 
 
 @pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize(
+    "bad_uri", ["http://[::1/bye", "http://example[.org/bye", "http://example\u2100.org/bye"]
+)
+def test_rp_initiated_logout_unparsable_post_logout_redirect_uri(
+    logged_in_client, oidc_tokens, rp_settings, bad_uri
+):
+    # urlparse() raises ValueError for these; the request is refused instead of failing with HTTP 500.
+    rsp = logged_in_client.get(
+        reverse("oauth2_provider:rp-initiated-logout"),
+        data={"client_id": oidc_tokens.application.client_id, "post_logout_redirect_uri": bad_uri},
+    )
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidOIDCRedirectURIError)
+    assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
 def test_rp_initiated_logout_get_id_token_redirect_with_state(logged_in_client, oidc_tokens, rp_settings):
     rsp = logged_in_client.get(
         reverse("oauth2_provider:rp-initiated-logout"),
