@@ -422,7 +422,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
-* A URI that `urllib.parse` refuses to split, such as one with an unbalanced or invalid IPv6
+* #2000 A URI that `urllib.parse` refuses to split, such as one with an unbalanced or invalid IPv6
   literal (`http://[::1/bye`) or a host that changes under NFKC normalization, no longer ends the
   request with HTTP 500. RP-Initiated Logout answers such a `post_logout_redirect_uri` with
   `invalid_request`; redirect URI matching treats it, requested or stored, as a mismatch; a token
