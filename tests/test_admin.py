@@ -12,7 +12,10 @@ from django.contrib.admin.sites import AdminSite
 from django.contrib.auth import get_user_model
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.db import connections, router
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone
 
 from oauth2_provider.authorization_server.admin import (
@@ -285,3 +288,29 @@ def test_application_admin_exposes_can_introspect():
     assert "can_introspect" in _admin_form_fields(ApplicationAdmin, model, obj=None)
     assert "can_introspect" in _admin_form_fields(ApplicationAdmin, model, obj=model())
     assert "can_introspect" in ApplicationAdmin.list_filter
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_application_admin_changelist_does_not_query_user_per_row(client):
+    UserModel = get_user_model()
+    Application = get_application_model()
+    client.force_login(UserModel.objects.create_superuser(username="admin-user", password="pw"))
+    url = reverse(f"admin:{Application._meta.app_label}_{Application._meta.model_name}_changelist")
+
+    def changelist_query_count(app_count):
+        Application.objects.all().delete()
+        for i in range(app_count):
+            Application.objects.create(
+                name=f"app-{i}",
+                client_type=Application.CLIENT_CONFIDENTIAL,
+                authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+                redirect_uris="https://example.com/callback",
+                user=UserModel.objects.create_user(username=f"owner-{app_count}-{i}"),
+            )
+        with CaptureQueriesContext(connections[router.db_for_read(Application)]) as queries:
+            response = client.get(url)
+        assert response.status_code == 200
+        assert len(queries) > 0
+        return len(queries)
+
+    assert changelist_query_count(7) == changelist_query_count(2)
