@@ -65,6 +65,7 @@ class ApplicationAdmin(admin.ModelAdmin):
     # application_form.js that updates it live as the checkbox is toggled).
     form = ApplicationForm
     list_display = ("pk", "name", "user", "client_type", "authorization_grant_type", "registration_source")
+    list_select_related = ("user",)
     list_filter = (
         "client_type",
         "authorization_grant_type",

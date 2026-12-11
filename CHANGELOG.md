@@ -753,6 +753,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming the RFC 7591 metadata, explaining that the secret cannot be recovered and a new client must
   be registered. It was refused before too, but with an error naming the model fields
   `client_secret` and `hash_client_secret`.
+* The Application admin list no longer runs one query per row to load each application's owner on
+  Django versions before 6.1, which did not join nullable foreign keys shown in `list_display`.
 
 ### Security
 * #1451 The token introspection endpoint could be called by a caller that had not really
