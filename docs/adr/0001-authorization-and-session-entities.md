@@ -1,10 +1,17 @@
-# ADR 0001: Authorization and Session entities in the token model
+# ADR 0001: Authorization lineage and session identity in the token model
 
-- **Status:** Draft — for discussion (revision 2, see *Revision log*)
+- **Status:** Draft — for discussion (revision 3, see *Revision log*)
 - **Deciders:** django-oauth-toolkit maintainers
-- **Date:** 2026-07-05; revised 2026-10-02
-- **Related:** #1723 (discussion), #1545 (OIDC Back-Channel Logout,
-  milestone 3.4.0)
+- **Date:** 2026-07-05; revised 2026-10-02 and 2026-12-16
+- **Related:** #1723 (discussion), #1545 and #1573 (OIDC Back-Channel
+  Logout), #1903 and #1926 (code-reuse revocation), #1916 (consent and
+  `resource`), #1604, #1402
+
+> Revisions 1 and 2 of this ADR were titled *Authorization and Session
+> entities in the token model* and proposed two new swappable models.
+> Revision 3 keeps their analysis and their semantics, and replaces the two
+> models with identifiers carried on the existing rows. The file name is
+> unchanged so that links keep working.
 
 ## Motivation
 
@@ -13,15 +20,16 @@ long-standing problems blocks it from doing that job correctly. Each has
 been reported or worked around individually; this ADR argues they share a
 root cause and should be fixed structurally rather than symptom by symptom.
 
-**Logout is wrong, and modern logout is impossible.**
+**Logout is wrong, and session-scoped logout is impossible.**
 
 - RP-initiated logout cannot scope revocation to the session being ended:
   logging out of one website in one browser deletes the user's tokens for
   *every* application on *every* device, while the user's login in other
   browsers survives untouched.
-- OIDC Back-Channel Logout (#1545) and Front-Channel Logout cannot be
-  implemented: both require a `sid` claim identifying the authentication
-  session, and DOT has no session to identify.
+- OIDC Back-Channel Logout (#1545) can only be offered in its `sub`-only
+  form, which asks each relying party to end *all* of the user's sessions.
+  The session-scoped form needs a `sid` claim, and DOT has no session
+  identifier to put in one.
 
 **Security-relevant spec gaps.**
 
@@ -30,10 +38,10 @@ root cause and should be fixed structurally rather than symptom by symptom.
   exchange, so a replayed code is indistinguishable from a random one and
   the tokens it minted cannot be found.
 - Refresh-token reuse detection leans on `token_family`, a bookkeeping
-  field that approximates lineage for one flow only.
-- `auth_time` is asserted from `user.last_login`, which is user-global:
-  logging in on a phone silently refreshes the authentication freshness
-  claimed to RPs in a laptop's session, undermining `max_age`.
+  field that records lineage for one flow only.
+- The `auth_time` claim is asserted from `user.last_login`, which is
+  user-global: logging in on a phone silently refreshes the authentication
+  time claimed to RPs in a laptop's session.
 
 **Consent is not a first-class fact.**
 
@@ -44,596 +52,546 @@ root cause and should be fixed structurally rather than symptom by symptom.
   revoke one application's access as a unit, or audit which tokens resulted
   from which act of consent.
 
-**Root cause.** The token tables are the only durable state, so every
-feature that needs a longer-lived concept ends up anchored to whichever
-token lives longest — in practice the refresh token acting as a stand-in
-for both "the user's consent" and "the user's session." Both stand-ins are
-wrong: consent spans token chains, and sessions span applications while
-legitimately *not* spanning `offline_access` tokens. The fix is to model
-the two missing concepts — the granted authorization and the
-authentication session — and hang the existing token chain off them.
+**Root cause.** The token tables are the only durable state, and their
+rows do not say where they came from. Two facts are missing from every
+row: *which authorization event produced it* and *which login session that
+event happened in*. Revision 3 records those two facts. It does not yet
+record consent, which is a third fact with a different key (see *What this
+revision gives up*).
 
 ## Summary
 
-Introduce two new swappable models that reify concepts DOT currently leaves
-implicit:
+Record two identifiers, and one timestamp, on the rows DOT already writes.
+Add no models.
 
-1. **`Authorization`** — a durable record of one authorization event: *user
-   U (or client C alone) authorized client A for scopes S on resources R at
-   time T via grant type G*. Created by **every** flow that issues tokens.
-   Tokens and flow-specific credentials (authorization code, device code)
-   reference it. It is the lineage anchor for a token chain; remembered
-   consent across events is a separate, later concern built on top of it.
-2. **`Session`** — the OP authentication session: *user U is logged in on
-   user agent UA*. Identified by a UUID `sid` issued in ID tokens, correlated
-   with (but distinct from) the Django session. Interactive `Authorization`s
-   reference it.
+1. **`token_family`** identifies one authorization event and everything
+   descended from it: the code or device code, and every access token,
+   refresh token and ID Token issued on it, through every rotation. The
+   column exists on `RefreshToken` today; it is extended to the other rows
+   and minted when the user authorizes, not when the first refresh token is
+   written.
+2. **`sid`** identifies the OP session: one user, logged in, in one user
+   agent. It is minted in the Django session, issued as the `sid` claim,
+   and stamped on every row that an interactive authorization produces.
+3. **`authenticated_at`** is the time of the login that the authorization
+   relied on, snapshotted at the authorization event, and is the source of
+   the `auth_time` claim.
 
-These are orthogonal axes over the existing token chain. `Authorization`
-answers *"which act of consent produced these tokens"*; `Session` answers
-*"who is logged in, where"*. They are never merged, and revoking one is not
-the same operation as ending the other.
+These are the same two axes revision 2 modelled as `Authorization` and
+`Session`. They stay orthogonal: revoking a family is not ending a session,
+and ending a session is not revoking consent. What changes is the
+representation. A table is added later, when a feature needs a fact that
+no token row can hold (see *When a table is added*).
 
 ## Context
 
 ### What DOT records today
 
-- **`Grant` models one kind of authorization grant — the code — and nothing
-  durable.** The name is spec-accurate for the code flow (RFC 6749 §1.3.1:
-  the authorization code *is* the grant credential), but the other flows'
-  grant credentials, and the granted consent they all represent, are not
-  modeled. The row is created only in `_create_authorization_code()`
-  (auth-code and hybrid flows) and **deleted** at token exchange by
+Re-verified against master on 2026-12-16.
+
+- **`Grant` models the authorization code and nothing durable.** The row
+  is created in `_create_authorization_code()` (authorization code and
+  hybrid flows) and **deleted** at token exchange by
   `invalidate_authorization_code()`. Nothing can reference it after the
-  ~60 seconds it lives.
+  roughly 60 seconds it lives.
 - **`DeviceGrant` is a second flow-specific credential table** (the
   `device_code`), not unified with `Grant`.
-- **Implicit, Resource Owner Password Credentials (ROPC), and
-  client_credentials leave no record** of the authorization at all.
-- **No token carries lineage.** DOT cannot answer "which tokens were issued
-  under which authorization." Consequences:
-  - RFC 6749 §4.1.2 (and RFC 9700 §4.5) say a replayed authorization code
-    SHOULD revoke all tokens previously issued on it. Because the code row
-    is deleted, a replayed code is indistinguishable from an unknown code
-    and the revocation is unimplementable.
-  - `RefreshToken.token_family` exists solely to approximate lineage for
-    rotation-reuse detection, and only within one refresh chain.
+- **Lineage exists for one flow.** `RefreshToken.token_family` is minted in
+  `_create_refresh_token()` when a chain's first refresh token is written
+  and copied forward on rotation; `RefreshToken.revoke_family()` revokes a
+  chain in a constant number of queries. Access tokens and ID Tokens do not
+  carry it, so tokens issued without a refresh token (implicit, the
+  front-channel tokens of hybrid, client credentials) have no lineage, and
+  an ID Token is unreachable once the access token it was issued with has
+  been rotated out (#1604).
 - **Consent memory is an access-token scan.** `AuthorizationView` with
   `require_approval="auto"` skips the consent screen iff an *unexpired
-  access token* for user×application covers the requested scopes. Consent is
-  remembered exactly as long as the newest access token lives. The check
-  compares **scopes only**: tokens and codes already carry an RFC 8707
-  `resource` list, but `allow_scopes()` ignores it, so a user who approved
-  `read` for resource A is silently auto-approved for `read` on resource B.
-  That is a bug in the current code independent of this ADR; it is noted
-  here because the coverage rule below must not reproduce it.
-- **There is no session model.** The OP session is the Django session,
-  anonymously. Nothing in the token model references it and it has no
-  identifier that could appear in a token. Consequences:
-  - No `sid` claim in ID tokens, so OIDC Front-Channel and Back-Channel
-    Logout (#1545) are unimplementable in their session-scoped form.
-  - RP-initiated logout cannot scope revocation to "the session the
-    `id_token_hint` belongs to," so `do_logout()` deletes **all** of the
-    user's tokens across all applications and devices, while Django sessions
-    in *other* browsers survive. Over-broad and under-broad at once.
-  - `auth_time` in ID tokens is taken from `user.last_login`, which is
-    user-global: logging in on a phone silently refreshes the `auth_time`
-    asserted to RPs in a laptop's session, which breaks `max_age`
-    semantics.
+  access token* for user × application covers the requested scopes and
+  claims. Under `auto` the scan ignores the RFC 8707 `resource` list
+  (#1916).
+- **The login is recorded, but only in the Django session.** Since #1013,
+  `oauth2_provider/authorization_server/sessions.py` stores the time and a
+  per-login identifier in the Django session at `user_logged_in`, and
+  `max_age` and `prompt=login` are enforced against them. Nothing copies
+  them onto a `Grant` or a token, so:
+  - the ID Token's `auth_time` is still read from `user.last_login`
+    (`OAuth2Validator.get_id_token_dictionary`). The OP therefore enforces
+    `max_age` against one clock and asserts `auth_time` from another;
+  - there is no `sid` claim, and nothing on a token row says which login
+    session it belongs to, so `do_logout()` deletes **all** of the user's
+    tokens across all applications and devices, while Django sessions in
+    *other* browsers survive. Over-broad and under-broad at once.
 
 ### What the specs say
 
-- **RFC 6749 §1.3** defines an *authorization grant* as "a credential
-  representing the resource owner's authorization … used by the client to
-  obtain an access token." Every flow has one: the code, the user's
-  password (ROPC), the client's own credentials, the device code (RFC 8628
-  is titled "Device Authorization Grant"), assertions (RFC 7521/7523), and
-  the refresh token acting as the grant at the token endpoint. DOT's `Grant`
-  and `DeviceGrant` models reify two of these credentials, correctly named;
-  the remaining flows' grants — and the durable consent that every grant
-  credential represents — have no model.
+- **RFC 6749 does not define a session.** It defines grants and tokens,
+  and leaves how the authorization server authenticates the resource owner
+  out of scope (§3.1). "Session" appears only in passing, as one way an
+  authorization server might recognise a returning user.
+- **OpenID Connect defines a Session relative to a relying party.** Session
+  Management 1.0 §1.2 (the Front-Channel and Back-Channel Logout specs use
+  the same term): "Continuous period of time during which an End-User
+  accesses a Relying Party relying on the Authentication of the End-User
+  performed by the OpenID Provider." Revisions 1 and 2 paraphrased this as
+  a period of authentication *at the OP*; that is the OP's own login state,
+  which the specs rely on but do not name.
+- **The `sid` claim bridges the two.** Back-Channel Logout 1.0 §2.1: "This
+  represents a Session of a User Agent or device for a logged-in End-User
+  at an RP. Different `sid` values are used to identify distinct sessions
+  at an OP. The `sid` value need only be unique in the context of a
+  particular issuer. Its contents are opaque to the RP." The spec does not
+  say whether an OP issues one `sid` to every RP in a login session or a
+  different one to each.
+- **A Logout Token needs `sub` or `sid`, not both** (Back-Channel Logout
+  1.0 §2.4): "If a `sid` Claim is not present, the intent is that all
+  sessions at the RP for the End-User identified by the `iss` and `sub`
+  Claims be logged out."
+- **Logout and refresh tokens** (Back-Channel Logout 1.0 §2.7): "Refresh
+  tokens issued without the `offline_access` property to a session being
+  logged out SHOULD be revoked. Refresh tokens issued with the
+  `offline_access` property normally SHOULD NOT be revoked."
+- **`auth_time` on refresh** (OpenID Connect Core 1.0 §12.2): an ID Token
+  issued on refresh that contains `auth_time` "MUST represent the time of
+  the original authentication - not the time that the new ID token is
+  issued".
+- **Code reuse** (RFC 6749 §4.1.2): the server MUST deny a reused code and
+  SHOULD revoke all tokens previously issued on it.
 - **No OAuth RFC defines a durable consent record.** It is deliberately out
-  of scope, and every mature implementation invented it independently:
-  Keycloak `UserConsent`, Ory Hydra consent sessions, Okta's Grants API.
-  `Authorization` is DOT's version of that entity.
-- **OIDC Front-/Back-Channel Logout** define a *session* as the continuous
-  period during which an End-User is authenticated at the OP **via a
-  particular user agent**, identified by the `sid` claim. It is created at
-  login (not at authorization), spans all RPs the user signs into during
-  that browser session, and its lifetime is decoupled from token lifetime
-  in both directions — `offline_access` refresh tokens are *defined* as
-  tokens that outlive it, and implicit/`id_token`-only responses produce
-  sessions with no refresh token at all.
-- Mature OPs converge on the same two-level structure: Keycloak
-  `UserSession` → `AuthenticatedClientSession` → tokens; Hydra login session
-  (`sid`) → consent → tokens; IdentityServer server-side session → client
-  participation list → grants.
+  of scope, and mature implementations each invented one: Keycloak
+  `UserConsent`, Ory Hydra consent sessions, Okta's Grants API.
 
 ## Decision
 
-### Target entity-relationship model
+### The values
 
-```mermaid
-erDiagram
-    User ||--o{ Session : "authenticates via"
-    User |o--o{ Authorization : "grants (NULL for client_credentials)"
-    Application ||--o{ Authorization : "is granted"
-    Session |o--o{ Authorization : "hosts (NULL for non-interactive flows)"
-    Authorization |o--o| Grant : "code credential"
-    Authorization |o--o| DeviceGrant : "device credential"
-    Authorization |o--o{ AccessToken : "issues"
-    Authorization |o--o{ RefreshToken : "issues"
-    Authorization |o--o{ IDToken : "issues"
-    RefreshToken |o--|| AccessToken : "existing 1:1"
-    AccessToken |o--|| IDToken : "existing 1:1"
-
-    Session {
-        uuid sid UK "issued as the sid claim"
-        User user FK
-        string session_key "nullable, Django session correlation"
-        datetime authenticated_at "login time; updated on re-authentication"
-        datetime expires
-        datetime terminated_at "nullable"
-        string termination_reason "logout, rp_logout, expired, admin"
-    }
-    Authorization {
-        User user FK "nullable"
-        string client_id "durable client principal"
-        Application application FK "nullable, registration backing client_id"
-        Session session FK "nullable"
-        string grant_type "how consent was expressed"
-        text scope "what was granted (1/3)"
-        json resource "what was granted (2/3), RFC 8707"
-        json authorization_details "what was granted (3/3), RFC 9396, reserved"
-        datetime authenticated_at "auth_time snapshot, nullable"
-        datetime created
-        datetime revoked_at "nullable"
-    }
-```
-
-Three tiers plus one orthogonal axis:
-
-| Tier | Models | Lifetime | Role |
+| Value | Meaning | Minted | Lives on |
 |---|---|---|---|
-| Credential | `Grant` (auth code), `DeviceGrant` (device code) | seconds–minutes | RFC 6749 "authorization grant" credentials, flow-specific |
-| Authorization | `Authorization` (new) | until revoked / retention limit | record of one authorization event; token lineage anchor |
-| Tokens | `AccessToken`, `RefreshToken`, `IDToken` | as configured | unchanged |
-| Session axis | `Session` (new) | login → logout/expiry | OP authentication session per user agent; `sid` |
+| `token_family` (UUID) | One authorization event and everything issued on it | At the authorization event | `Grant`, `DeviceGrant`, `AccessToken`, `RefreshToken` (exists), `IDToken` |
+| `sid` (UUID) | The OP session the event happened in; NULL when there was none | Lazily, in the Django session | The same five |
+| `authenticated_at` (datetime) | The login the event relied on; NULL when there was none | Copied from the session at the event | `Grant`, `DeviceGrant`; `RefreshToken` once ID Tokens are issued on refresh (#1402) |
 
-### `Authorization` (new swappable model)
+All columns are nullable. None is a foreign key. `token_family` and `sid`
+are indexed on the three token tables, because revocation and logout
+select rows by them.
 
-Fields: `id`, `user` (FK, **nullable**), `client_id` (the durable client
-principal, stored as a value), `application` (FK, **nullable**, `SET_NULL`:
-the registration backing `client_id`, if any), `session` (FK, **nullable**),
-`grant_type`, **what was granted** as three columns — `scope`, `resource`
-(RFC 8707 list, same field type as on the token tables) and
-`authorization_details` (RFC 9396, reserved: nothing writes or enforces it
-yet) — `authenticated_at` (nullable snapshot, see *Session*), `created`,
-`updated`, `revoked_at` (nullable).
+The name `token_family` is kept. It is already a column, an index and a
+public classmethod (`revoke_family()`), and "everything descended from one
+authorization event" is what a family is. If a table is ever keyed on it,
+the table's rows take the family UUID as their identifier.
 
-**What was granted is a triple, not a scope string.** Scopes alone do not
-identify a permission once the same scope value applies to several APIs:
-`read` for resource A is not `read` for resource B (RFC 8707 §2.1). DOT
-already narrows tokens by `resource` at the code and token endpoints, so an
-`Authorization` that recorded only `scope` would be *less* precise than the
-tokens issued under it. `authorization_details` is reserved for the same
-reason: RAR describes "what was granted" alongside scope, and adding the
-column now avoids a second migration of every downstream table when RAR
-lands.
+### Where each value comes from
 
-**Coverage rule.** An `Authorization` *covers* a request iff:
+| Flow | `token_family` | `sid` and `authenticated_at` |
+|---|---|---|
+| Authorization code | minted when the `Grant` is created, handed to the tokens at exchange | read from the session at the authorization endpoint, stored on the `Grant`, handed to the tokens at exchange |
+| Hybrid | as authorization code; the tokens issued in the authorization response share the `Grant`'s family | as authorization code |
+| Implicit | minted at approval, written on the tokens directly | read from the session at approval |
+| Device (RFC 8628) | minted when the `DeviceGrant` is created | read from the verification-page session when the user approves |
+| ROPC | minted at token issuance | NULL |
+| Client credentials | minted per token (a family of one) | NULL |
+| Refresh | **inherited** from the refresh token presented | inherited |
+| RS introspection cache rows | NULL | NULL |
 
-1. the requested scopes are a subset of the granted scopes;
-2. the requested resources are a subset of the granted resources, where an
-   empty resource list is a distinct value ("unrestricted audience"), not a
-   wildcard — so a resource-less request is covered only by a resource-less
-   grant, and a resource-restricted request is never covered by a grant for
-   a different resource set; and
-3. the request carries no `authorization_details`. RFC 9396 defines no
-   generic subset relation between details objects (comparison is
-   type-specific), so until a per-type comparison exists a RAR request is
-   never auto-covered and always prompts.
+The values travel the way `acr` and `claims` already do: read at the
+authorization endpoint, stored on the `Grant`, restored onto the oauthlib
+request in `validate_code()`, and written when the tokens are saved. On
+refresh they are copied from the old refresh token to the new rows, as
+`user`, `application`, `resource` and `token_family` already are.
 
-This rule is the only definition of "already authorized" in the codebase:
-`require_approval="auto"`, the future consent surface, and tests all use
-it. Nothing in Phase 1 switches callers to it yet (see *Consent*).
+### Invariants
 
-Creation — one hook per flow:
+1. Every token this authorization server issues carries a `token_family`.
+   NULL means a row written before this ADR was implemented, or a row the
+   resource-server introspection cache wrote.
+2. A family never spans users or clients.
+3. `sid` and `authenticated_at` are fixed at the authorization event. They
+   never change within a family, including across refresh.
+4. The values select rows; they authorize nothing. No request is allowed
+   because a column matches. They decide which rows a revocation or a
+   logout touches and which claims an ID Token carries.
+5. NULL means "this axis does not apply", permanently, not "not yet
+   backfilled". Nothing is backfilled.
 
-| Flow | When an `Authorization` is created | `user` | `session` |
-|---|---|---|---|
-| Authorization code / hybrid | at approval in `AuthorizationView`; the `Grant` (code) row carries the FK and hands it to tokens at exchange | set | set |
-| Implicit | at approval in `AuthorizationView` (same UI); tokens FK it directly — note implicit never creates a `Grant` row, which is why lineage cannot hang off the code table | set | set |
-| Device (RFC 8628) | at user approval on the verification page; `DeviceGrant` FKs it | set | set (the verification-page browser session) |
-| ROPC | at token issuance — one per password login; each is a distinct authorization event | set | NULL |
-| client_credentials | `get_or_create` **one per application** with `user=NULL`; the consent is the client registration itself, and M2M clients requesting tokens in a loop must not mint a row per request | NULL | NULL |
-| Refresh token grant | **never** — refreshed tokens inherit the parent `Authorization`, matching the RFC semantics of refresh as re-presentation of the original grant | — | — |
+### The OP session, and how it relates to the Django session
 
-What this replaces or fixes:
+**The Django session carries the OP session. It is not the OP session.**
 
-- **Token lineage / replay revocation.** `Grant` gains `exchanged_at`
-  (nullable) and is **no longer deleted** at exchange;
-  `invalidate_authorization_code()` stamps it instead. A code presented
-  twice is now detectable, and revocation cascades through its
-  `Authorization` to all descendant tokens (RFC 6749 §4.1.2, RFC 9700).
-- **`token_family` is subsumed** for all flows — a rotation family is
-  exactly "refresh tokens under one `Authorization`," including ROPC where
-  no code exists. The field is retained and deprecated; reuse-detection
-  logic can migrate to the FK.
-- **Consent memory becomes possible.** `Authorization` records what was
-  granted precisely enough that remembered consent *can* be derived from it
-  instead of from live access tokens. The switch itself is deferred — see
-  *Authorization is a lineage record, not the consent ledger* below.
+For interactive flows in a stock deployment the two coincide: the
+authorization endpoint requires `request.user`, and Django's session is
+what makes `request.user` true. But they are not the same thing, and the
+design must not make them the same thing:
 
-### Authorization is a lineage record, not the consent ledger
+- A Django session can exist before anyone logs in (an anonymous session
+  keeps its data through `login()`), and its key changes at login. The OP
+  session is the *authenticated span* inside it.
+- A deployment can authenticate the authorization endpoint without a
+  Django session at all (per-request authentication), and then there is no
+  OP session for DOT to identify.
+- Behind Shibboleth, CAS or SAML, the Django session is a local projection
+  of a session that lives upstream and may end earlier or later.
+- Cache-backed and signed-cookie session stores cannot be enumerated, so
+  nothing may depend on finding a Django session by key.
 
-One `Authorization` is created per authorization *event*. That is the right
-boundary for lineage: replay revocation, rotation-reuse detection and
-`cleartokens` all operate on exactly one token chain. It is the wrong
-boundary for "has this user authorized this application": events end for
-reasons that have nothing to do with the user withdrawing permission, and
-withdrawing permission must reach every event, not one. The two are kept
-apart as follows.
+The decision that follows:
 
-`revoked_at` means **"this chain may no longer mint or refresh tokens."**
-It is set by:
+- **`sid` is a value stored in the Django session's data**, not the session
+  key. The key is the authentication cookie's value and must never appear
+  in a token.
+- **It is minted lazily and once.** The first authenticated authorization
+  request in a Django session that has no `sid` mints a UUID and stores
+  it. Later requests reuse it. Django discards session data on `logout()`
+  and when a different user logs in, so the `sid` ends exactly when the
+  authenticated span does. When the same user re-authenticates
+  (`prompt=login`, `max_age`), Django keeps the session data, so the `sid`
+  is kept: RPs that hold it must stay reachable by session-scoped logout.
+- **It is not the per-login identifier in `sessions.py`.** That value
+  changes on every login, by design, so that a re-authentication can be
+  told from the login before it. `sid` must survive re-authentication.
+- **`authenticated_at` is sourced, in order**, from the login time
+  `sessions.py` records at `user_logged_in`; from an overridable hook, for
+  deployments whose authoritative login is upstream; and from
+  `user.last_login` only for sessions that predate this feature or were
+  created without `login()`. The last is today's behaviour and is
+  documented as degraded.
+- **Both are read through one overridable hook**, following the precedent
+  of `OAuth2Validator.get_acr()`, so a deployment with upstream or
+  session-less authentication can supply its own `sid` and authentication
+  time, or return none.
+- **Django stays the only authority on whether the user is logged in.**
+  DOT keeps no copy of the session's expiry or state, so there is no second
+  source of truth to drift.
 
-- authorization-code replay (RFC 6749 §4.1.2 / RFC 9700 §4.5);
-- refresh-token reuse detection (`REFRESH_TOKEN_REUSE_PROTECTION`);
-- an explicit revoke — RFC 7009 of a refresh token, the admin action, or a
-  future revoke-by-application.
+### Scope of a session
 
-It is **not** set by:
+A session is per user and user agent, **across applications**. It is not
+per application.
 
-- session termination (logout). Terminating a `Session` revokes the
-  session's non-`offline_access` token chains, but leaves their
-  `Authorization` rows unrevoked: logging out is not withdrawing consent,
-  and a user who logs back in must not be re-prompted for every
-  application. The rows become *dormant* (no live tokens, not revoked) and
-  are reaped by `cleartokens` after the retention window.
-- token expiry. An expired chain is dormant, not revoked.
+- Logout is the operation that defines the boundary. "Log me out" at the
+  OP ends the login in that browser, and Back-Channel Logout exists to tell
+  *every* RP that relied on that login. A per-application session could not
+  express that.
+- A per-application session already has a name in this design: it is a
+  `token_family`, or the set of families one client holds under one `sid`.
+- One `sid` value is issued to every RP in the OP session. The spec allows
+  a distinct value per RP, which would stop RPs correlating a user's
+  session between themselves. That can be added later without a schema
+  change, by deriving the issued value from the stored `sid` and the
+  `client_id` (see *Open questions*).
 
-**Remembered consent is deferred, not derived.** Deriving "current consent"
-as the union of unrevoked `Authorization` rows was considered (open
-question 2) and rejected: a dormant row would keep auto-approving forever,
-a security-triggered revocation would silently withdraw consent, and there
-is no row on which a user *narrowing* their consent could be recorded. The
-right shape is a separate consent record per (user × client) carrying the
-granted triple and a `withdrawn_at`, with revoke-by-application defined as
-*withdraw consent and revoke every active `Authorization` under it*. Its
-schema is **not** decided here: it needs the coverage rule above to be
-exercised against real RAR and multi-resource deployments first.
+"Which RPs took part in this session" is derived: the distinct
+applications over the ID Token rows stamped with the `sid`.
 
-Consequently `require_approval="auto"` **keeps scanning access tokens in
-Phase 1.** It changes in two steps, each behind a setting:
+### What the values make possible
 
-1. apply the full coverage rule (scopes *and* resources) to the existing
-   access-token scan — a bug fix that needs no new model;
-2. consult the consent record once it exists.
-
-### `Session` (new swappable model)
-
-Fields: `id`, `sid` (UUID, unique, default `uuid4`), `user` (FK),
-`session_key` (nullable, indexed), `authenticated_at`, `created`, `updated`,
-`expires`, `terminated_at` (nullable), `termination_reason` (choices).
-
-Semantics and plumbing:
-
-- **The row is minted lazily; the authentication time is not.** The
-  `Session` row is created at the first authorization request after login:
-  generate a UUID, persist the row, store the `sid` in `request.session`,
-  reuse for subsequent authorizations in the same browser session. Plumbed
-  from the view (which has `request.session`) into the validator via the
-  existing `OAuthLibCore._get_extra_credentials()` hook — no oauthlib
-  changes needed. The row's creation time is *not* the login time and must
-  never stand in for it: minutes or days can pass between login and the
-  first authorization request. `authenticated_at` is sourced, in order,
-  from:
-  1. a `user_logged_in` receiver that records `now()` in the Django session
-     at the moment Django authenticates the user — this covers every
-     backend that calls `django.contrib.auth.login()`, including the
-     RemoteUser, SAML and CAS integrations in common use;
-  2. a pluggable hook (a validator method, settable like the other
-     validator overrides) for deployments whose authoritative session lives
-     upstream — Shibboleth, CAS, PingFederate — so the OP can assert the
-     *upstream* authentication instant (and later a stable upstream session
-     reference) rather than the moment the Django session was established;
-  3. `user.last_login`, **only** for Django sessions that predate deployment
-     of this feature or were created by a backend that bypasses `login()`.
-     This is the status quo and is documented as degraded.
-- **Re-authentication updates the session, authorizations keep their
-  snapshot.** When the user authenticates again inside a live OP session
-  (`prompt=login`, a future `max_age` check, or simply logging in again),
-  the `sid` is kept — RPs that already hold it must still be reachable by
-  session-scoped logout — and `Session.authenticated_at` is **updated** to
-  the new instant. Every `Authorization` records `authenticated_at` as a
-  **snapshot** of the session's value at the time consent was given, and
-  ID tokens take `auth_time` from the `Authorization`, never from the live
-  `Session`. This is what makes refresh correct: OIDC Core §12.2 requires
-  that an ID token issued on refresh carry the time of the *original*
-  authentication, not of a later re-authentication, and a shared mutable
-  session field cannot satisfy that for authorizations granted before the
-  re-authentication. Note that Django's `login()` keeps session data when
-  the same user re-authenticates (it cycles the key, it does not flush), so
-  the implementation must detect a login timestamp newer than the stored
-  `Session.authenticated_at` and update the row rather than reuse it
-  unchanged.
-- **The Django `session_key` is not the `sid`.** The session key is the auth
-  cookie value (secret, must not appear in an ID token) and rotates at
-  login. The `sid` is a distinct UUID stored *in* the session; `session_key`
-  is kept only as an optional correlation aid (e.g. terminating the OP
-  session when the Django session is destroyed).
-- **A DB row, not just session state**, because back-channel logout must
-  answer "which RPs participated in this session" *after* the Django session
-  is gone, and cache-backed session stores are not queryable.
-- **ID tokens carry the `sid` claim**; `auth_time` moves from
-  `user.last_login` to `Authorization.authenticated_at` (the snapshot of
-  `Session.authenticated_at` described above), fixing the parallel-login
-  `max_age` bug without breaking §12.2 on refresh.
-- RP participation in a session is **derived** (`distinct` over the
-  session's `Authorization`s / ID tokens); no per-(session × application)
-  join table until back-channel delivery/retry state forces one.
+- **Code-reuse revocation** (#1903). The `Grant` is marked as used instead
+  of being deleted and is kept until it expires. A second presentation is
+  then recognisable, and `revoke_family()` revokes what the first one
+  issued. #1926 implements this for the authorization code flow; this ADR
+  adds the family to `AccessToken` and `IDToken` so that the front-channel
+  tokens of a hybrid response are covered too.
+- **Reuse detection for every flow.** A rotation family is no longer
+  special to flows that start with a refresh token.
+- **A correct `auth_time`**, from the `Grant`'s `authenticated_at`, and,
+  once ID Tokens are issued on refresh (#1402), from the refresh token's
+  copy, which satisfies OpenID Connect Core §12.2.
+- **The `sid` claim** in ID Tokens, and `backchannel_logout_session_supported`
+  in discovery. A `sub`-only Back-Channel Logout (#1573) needs none of
+  this and can ship first; adding `sid` to its Logout Tokens is additive.
+- **Session-scoped logout**, defined below.
+- **Reachable ID Tokens** (#1604). An ID Token row can be found, and
+  reaped, by family after its access token is gone.
 
 ### Logout and revocation semantics
 
-Stated explicitly because it is the pair most at risk of being conflated:
+Carried over from revision 2, because this is the pair most at risk of
+being conflated:
 
-- **Revoking an `Authorization`** kills its token chains on every device.
-  It does not log anyone out.
-- **Terminating a `Session`** logs the user agent out: it ends the Django
-  session, revokes the session's token chains **except** those with
-  `offline_access`, and (once implemented) notifies participating RPs via
-  back-channel logout. It does not touch the user's other browsers, other
-  sessions, or offline grants, and it does **not** revoke the
-  `Authorization` rows (see *Authorization is a lineage record*).
+- **Revoking a family** kills that token chain on every device. It does
+  not log anyone out, and it is not a withdrawal of consent.
+- **Terminating a session** ends one login in one user agent. It does not
+  touch the user's other browsers or their offline grants.
 
-RP-initiated logout becomes `id_token_hint → sid → terminate that session`,
-behind a setting; the current revoke-everything behavior remains the default
-until a deprecation cycle completes.
+Terminating a session is an *operation*, not a state. Given a `sid`, it:
 
-### Nullability is semantic, not transitional
+1. deletes unexchanged `Grant`s and closes approved-but-unredeemed
+   `DeviceGrant`s stamped with it, so that a code issued a moment before
+   logout cannot mint tokens after it;
+2. revokes every family stamped with it, **except** families whose granted
+   scope includes `offline_access` (Back-Channel Logout 1.0 §2.7);
+3. sends a Logout Token, carrying `sid` and `sub`, to each participating RP
+   that registered a `backchannel_logout_uri`;
+4. removes the ID Token rows stamped with it.
 
-All new FKs are nullable **permanently**: client_credentials and ROPC tokens
-have a session-less existence; client_credentials has a user-less one;
-`offline_access` refresh tokens legitimately outlive their session;
-`Authorization.application` is NULL when the client has no provisioned
-registration (deleted, or derived as with CIMD) while `client_id` keeps the
-row attributable; and pre-migration rows have no history to backfill (they
-are treated as authorization-less and session-less; `sub`-only back-channel
-logout still covers them). NULL means "this axis does not apply."
+Because step 4 removes what step 3 reads, running the operation twice
+notifies no one twice. It is triggered by RP-initiated logout (the `sid`
+comes from the validated `id_token_hint`, or from the current Django
+session) and by Django's `user_logged_out` signal, which fires while the
+session data can still be read.
 
-### Naming
+RP-initiated logout moves to this operation **behind a setting**. Today's
+revoke-everything behaviour stays the default until a deprecation cycle
+completes. Rows with a NULL `sid` are covered by the `sub`-only behaviour
+that exists today.
 
-The existing `Grant` model is **not renamed**. `OAUTH2_PROVIDER_GRANT_MODEL`
-and downstream subclasses make a rename a gratuitous break, and "grant" for
-the code table is the most literal RFC 6749 reading — the code *is* the
-grant credential for that flow. The new entities are `Authorization` and
-`Session` (both swappable, `OAUTH2_PROVIDER_AUTHORIZATION_MODEL` /
-`OAUTH2_PROVIDER_SESSION_MODEL`), with docs clarifying the distinction.
+### Consent
 
-### Deletion semantics
+Unchanged from revision 2, and independent of everything above:
 
-Deletion is not a domain action for either new entity — `revoke()` (consent
-axis) and `terminate()` (session axis) are. The schema enforces this rather
-than relying on convention:
+- **The coverage rule.** A prior authorization covers a request iff the
+  requested scopes are a subset of the granted scopes, and the requested
+  resources are a subset of the granted resources, where an empty resource
+  list is a distinct value ("unrestricted audience") and not a wildcard.
+  A request carrying RFC 9396 `authorization_details` is never
+  auto-covered.
+- **`require_approval="auto"` keeps scanning access tokens**, with the
+  coverage rule applied to it (#1916). That is a bug fix that needs no
+  schema.
+- **Remembered consent gets its own record and its own ADR.** Its key is
+  user × client, not one authorization event. Nothing in this revision
+  constrains its design, because this revision adds no table that would
+  have to be compatible with it.
 
-- **Token FKs to `Authorization` are `on_delete=RESTRICT`**: an
-  authorization cannot be deleted while tokens issued under it exist,
-  *except* through a cascade that is deleting those tokens too (this is why
-  `RESTRICT`, not `PROTECT`: Django permits a `RESTRICT` reference when the
-  referring rows are themselves collected by `CASCADE` in the same
-  deletion). Deleting a user therefore still works — the tokens cascade
-  from the user and the restriction is satisfied — and so would deleting an
-  application with `CASCADE` on both `Authorization.application` and the
-  tokens' `application` FKs. The choice of `SET_NULL` for
-  `Authorization.application` is therefore a **history-preservation policy**
-  (a deleted registration must not erase the record of consent attributed
-  to its `client_id`), not a workaround for a deletion that would otherwise
-  fail. `SET_NULL` on the token FKs would let a raw `.delete()` silently
-  orphan tokens and erase the lineage this ADR exists to create; `CASCADE`
-  would erase the revoked-refresh-token trail that rotation-reuse detection
-  (`REFRESH_TOKEN_REUSE_PROTECTION`) depends on, making "revoke by delete" a
-  security regression.
-- **`Grant.authorization` is `CASCADE`**: a code is only a claim ticket on
-  its consent record and must not remain exchangeable without it.
-  `DeviceGrant.authorization` stays `SET_NULL` — the device row predates the
-  authorization and carries independent audit state (`DENIED`, timestamps).
-- **`Authorization.session` is `SET_NULL`**: authorizations legitimately
-  outlive sessions (`offline_access`), so `RESTRICT` here would block
-  session cleanup indefinitely; a nulled pointer means "the session is over
-  and has been purged."
-- **`revoke()` also closes outstanding credentials**: unexchanged codes are
-  deleted and approved-but-unredeemed device grants are denied, so a revoked
-  consent cannot mint new tokens; `validate_code` rejects codes whose
-  authorization is inactive as a race guard.
-- **The admin exposes the domain actions, not deletion**: "Revoke selected
-  authorizations" / "Terminate selected sessions" actions, all fields
-  read-only, add and delete disabled.
+### When a table is added
 
-### Cleanup
+A table is added when a feature needs a fact that must exist while no
+token row does, or a state that belongs to the family or session as a
+whole. Three such features are known:
 
-`cleartokens` purges rows only once nothing depends on them, which the
-`RESTRICT` constraint independently guarantees for authorizations: revoked
-and dormant `Authorization`s are deleted once every token issued under them
-is gone and the retention window has passed, and
-ended (terminated or expired) `Session`s are deleted once no authorization
-references them — so the `sid` linkage survives exactly as long as the
-authorizations granted during the session do. Retention windows are
-settings.
+| Feature | Fact that needs a row | Natural key |
+|---|---|---|
+| Remembered consent, an "authorized applications" page, revoke-by-application | what the user has agreed to, and whether they withdrew it | user × `client_id` |
+| Revoking self-contained access tokens (RFC 9068) | "this family is revoked", outliving the token rows | `token_family` |
+| Back-Channel Logout delivery with retries | per-RP delivery state for one logout | `sid` × `client_id` |
+
+Rules for any such table, decided now so they are not re-argued per
+feature:
+
+- **It is a concrete model, not a swappable one.** The five swappable
+  models already force a `makemigrations` cycle on every project that
+  swaps one, and the circular references between them are the standing
+  problem in #871. A deployment extends a concrete table through documented
+  hooks or its own one-to-one model.
+- **Token rows reference it by value** (`token_family`, `sid`), **not by
+  foreign key.** The token models can be routed to a different database
+  from the rest (`router.db_for_write()` is consulted throughout), where a
+  foreign key cannot be enforced, and a foreign key from a swappable base
+  to a new model is what creates the migration ordering problem.
+- **Its schema lands with the feature that reads it**, not ahead of it.
+
+The columns added here stay when a table arrives. Nothing is migrated
+twice.
+
+### Resource-server deployments
+
+A deployment that only validates tokens, by introspection against another
+authorization server, gains nullable columns on the token table it already
+writes to and nothing else. It defines no new model and no new setting.
+The columns are always NULL on the rows its cache writes and never acquire
+a meaning there.
+
+## What this revision gives up
+
+Compared with revision 2, and stated plainly:
+
+- **No durable consent.** Consent is still remembered only while a token
+  lives. This was already deferred in revision 2; it is now deferred
+  without a per-event row to build it from.
+- **No history.** When `cleartokens` reaps the rows of a family, the fact
+  that the authorization happened is gone. There is no audit trail.
+- **No absolute lifetime for a chain.** Refresh lifetime stays a sliding
+  window. An absolute cap needs one more copied-forward timestamp on
+  `RefreshToken` and is left to the change that introduces it.
+- **No record that a session ended, or why.** Termination is an event; it
+  leaves no row behind.
+- **A session that expires without a logout is not observed.** Django
+  sends no signal when a session lapses, so its tokens live out their own
+  lifetimes and no Logout Token is sent. Revision 2 had the same gap in
+  practice: its `Session.expires` had no specified way to track Django's
+  sliding expiry.
+- **More columns.** Twelve nullable columns across five models once every
+  step has landed, where revision 2 added five foreign keys and two tables.
+  The values are denormalised: each is copied forward on rotation.
+- **The client-principal question is untouched.** Tokens keep their
+  `application` foreign key. See *Related decisions*.
 
 ## Alternatives considered
 
-- **Refresh token as the session anchor (status quo de facto).** Rejected:
-  flows without refresh tokens still create sessions; `offline_access`
-  refresh tokens must outlive the session by definition; one session spans
-  many refresh tokens across RPs; the `sid` must be minted into the ID token
-  at authentication time while refresh token identity rotates and never
-  appears in ID tokens.
-- **A persistent `Grant` as the session anchor.** Rejected: a grant is per
-  (user × client); a session is per (user × user agent) and spans clients.
-  Grant-scoped logout both misses the session's other RPs and kills the
-  same RP's other-device grants. Grants and sessions also have independent
-  lifetimes (`offline_access`).
-- **Two-tier model: persist `Grant` and hang tokens off it (no
-  `Authorization`).** Rejected after review: implicit flow issues tokens
-  with no code row, ROPC/client_credentials have no code at all, and the
-  device code lives in a different table — lineage anchored on the code
-  credential covers only some flows. Reifying the abstract concept covers
-  all of them uniformly and lets `session` live in exactly one place
-  instead of being denormalized onto every token table.
-- **Using the Django session key as the `sid`.** Rejected: it is the auth
-  cookie value (secret), rotates at login, and cache-backed session stores
-  cannot be enumerated at logout time.
-- **Implementing OIDC Session Management 1.0 (`check_session_iframe`).**
-  Out of scope: effectively dead due to third-party cookie blocking.
-  Back-channel logout is the future-proof mechanism; front-channel is an
-  optional cheap extra.
+- **`Authorization` and `Session` as swappable models (revisions 1 and
+  2).** Deferred, not rejected. The analysis stands and the semantics above
+  are taken from it. Four things changed the cost-benefit:
+  1. Revision 2 itself established that `Authorization` is a lineage
+     record and not the consent ledger, and moved consent to a later table
+     with a different key. What remained for `Authorization` to do in its
+     first three phases is carried by values the rotation code already
+     knows how to copy.
+  2. Two more swappable models, with foreign keys from all five existing
+     ones, is the most expensive shape available for downstream projects,
+     and it is what forced the "land all schema in one wave, inert" rule.
+  3. One external review changed the consent model, the coverage rule and
+     the source of `auth_time`. A schema that moves that much under one
+     review should not be frozen a release ahead of the code that uses it.
+  4. A `Session` row duplicates state Django owns, with no specified way to
+     keep the copy true.
+- **One lean, concrete lineage table keyed by `token_family`**, holding
+  `sid`, `authenticated_at` and `created`, with a single reference column
+  on each token table. This needs four new columns instead of twelve and
+  keeps each fact in one place. Not chosen now because it adds a write to
+  every authorization event and a lookup to every code exchange and
+  refresh, it needs a cross-database read where tokens are routed
+  elsewhere, and no feature in the first three steps reads anything the
+  token row cannot carry. It is the shape the RFC 9068 row in *When a
+  table is added* would take.
+- **The refresh token, or `token_family`, as the session.** Rejected, as
+  in revision 1. Flows without refresh tokens still have sessions;
+  `offline_access` chains must outlive the session by definition; one
+  session spans many chains across RPs.
+- **A session per application.** Rejected; see *Scope of a session*.
+- **The Django session key as the `sid`.** Rejected: it is the
+  authentication cookie's value, it changes at login, and not every session
+  store can be searched by it.
+- **The per-login identifier in `sessions.py` as the `sid`.** Rejected: it
+  changes at every login, and `sid` must survive re-authentication.
+- **OIDC Session Management 1.0 (`check_session_iframe`).** Out of scope:
+  it depends on third-party cookies that browsers block.
 
 ## Consequences
 
 ### Positive
 
-- RFC 6749 §4.1.2 / RFC 9700 code-replay revocation becomes implementable.
-- #1545 back-channel logout becomes implementable (`sid` + participation
-  lookup); front-channel logout becomes possible.
-- RP-initiated logout can be correctly scoped to one session.
-- Consent memory *can* be decoupled from access-token lifetime once the
-  consent record lands; "authorized apps" UI and revoke-by-app have a
-  precise definition of "what was granted" (scope × resource × details) to
-  build on.
-- Correct per-session `auth_time` / `max_age` semantics, including on
-  refresh (§12.2).
-- `token_family` unified under a first-class concept for all flows.
+- Code-reuse revocation covers every flow that has a code.
+- `auth_time` is correct per session, and stays correct on refresh.
+- ID Tokens carry `sid`; Back-Channel Logout can be session-scoped; a
+  front-channel implementation would have what it needs.
+- RP-initiated logout can be scoped to one session.
+- No new model, setting or admin surface, and no new requirement on
+  resource-server-only deployments.
+- Each step is additive and behaviour-preserving until a setting is
+  turned on, so none of it has to wait for a major release.
+- #1926 is the first step of this design, not an interim one.
 
-### Negative / risks
+### Negative and risks
 
-- Two new swappable models and new FKs on the abstract token bases: every
-  downstream project with concrete custom models eats a `makemigrations`
-  cycle. Mitigation: land **all** schema in one release wave (nullable,
-  inert additions), even though the features ship across releases.
-- `Grant` rows persist after exchange: table growth, handled by
-  `cleartokens`; deployments with custom `invalidate_authorization_code`
-  overrides keep working but silently lose replay detection (docs note).
-- One extra row write per interactive authorization and per ROPC login.
-- `authenticated_at` quality depends on the login path: deployments whose
-  backend bypasses `login()` and do not implement the upstream hook keep
-  today's `last_login` behaviour, and the docs must say so.
-- Scope-creep risk: `Authorization` will tempt session-ish behavior (e.g.
-  scoping logout by authorization "since the FK exists"). The logout
-  semantics section above is the line to hold in review.
+- Projects with swapped token models run `makemigrations` once per step
+  that adds a column to a model they swap, where revision 2 aimed for one
+  wave.
+- Copy-forward is a discipline. A new grant type or a custom
+  `save_bearer_token()` that forgets to carry the values produces rows with
+  no lineage. Tests must assert invariant 1 for every flow.
+- `Grant` rows persist until they expire instead of being deleted at
+  exchange. Deployments that override `invalidate_authorization_code()`
+  keep working but lose reuse detection, as revision 2 noted.
+- Session-scoped logout revokes every chain without `offline_access`,
+  including those of clients that are not OpenID Connect clients and never
+  ask for that scope. That is what the spec says and it is narrower than
+  today's default, but it needs to be documented where the setting is.
+- The quality of `authenticated_at` depends on the login path, as in
+  revision 2.
 
 ## Implementation sequencing
 
-- **Phase 0 — this ADR.** Agree the entities, FKs, nullability, and
-  semantics above. Phases 1 and 2 are independent once this is fixed.
-- **Phase 1 — `Authorization` as the issuance record.** New model (with
-  `client_id`, `scope`, `resource`, `authorization_details`,
-  `authenticated_at` all in the schema from the start) + per-flow creation
-  hooks; `Grant.exchanged_at` replaces delete-on-exchange; token and
-  credential FKs; replay-triggered revocation; `cleartokens`. **No change to
-  `require_approval="auto"`.** Pure OAuth value, no OIDC concepts, and it
-  exercises the swappable-model migration machinery on the axis that
-  carries no new semantics. `authenticated_at` is populated from today's
-  source (`last_login`) until Phase 2 supplies a better one.
-- **Phase 1b — coverage rule.** Apply the scope × resource coverage rule to
-  the existing access-token auto-approval, behind a setting, with the
-  RAR-never-auto-covered clause. Independent of the new models; fixes the
-  current bug; can ship in any release.
-- **Phase 2 — `Session`.** New model, lazy row minting, `user_logged_in`
-  capture of the authentication time, the upstream-authority hook,
-  re-authentication handling, `sid` claim, `session` FK on `Authorization`,
-  `Authorization.authenticated_at` snapshot from the session, `auth_time`
-  from the snapshot. Additive; no behavior change for deployments that do
-  not opt in to the hook.
-- **Phase 3 — payoff features.** Session-scoped RP-initiated logout behind
-  a setting; back-channel logout (#1545); `offline_access` survival policy;
-  optional front-channel logout.
-- **Phase 4 — consent record.** Separate (user × client) consent state with
-  `withdrawn_at`, revoke-by-application, "authorized apps" surface, and the
-  switch of `require_approval="auto"` to consult it. Designed in its own
-  ADR once Phases 1–2 have run in production.
+Each step ships its own columns with the code that reads them.
 
-Schema packaging: prefer landing Phase 1 + 2 migrations in a single release
-to halve downstream migration churn, even if Phase 2/3 features ship later.
+- **Step 0 — `sub`-only Back-Channel Logout (#1573).** Needs nothing from
+  this ADR.
+- **Step 1 — lineage.** `token_family` on `Grant`, `DeviceGrant`,
+  `AccessToken` and `IDToken`; the `Grant` kept until expiry; revocation on
+  code reuse (#1903, #1926); `revoke_family()` extended to the family's ID
+  Tokens and to access tokens that have no refresh token.
+- **Step 1b — coverage rule (#1916).** Independent of every other step.
+- **Step 2 — session identity.** `sid` on the five models and
+  `authenticated_at` on `Grant` and `DeviceGrant`; the hook that supplies
+  them; `auth_time` from the snapshot; the `sid` claim; `sid` in Logout
+  Tokens and `backchannel_logout_session_supported: true`; the
+  terminate-session operation; session-scoped RP-initiated logout behind a
+  setting.
+- **Step 3 — ID Tokens on refresh (#1402).** `authenticated_at` on
+  `RefreshToken`.
+- **Separate ADRs.** Remembered consent; and the decisions listed next.
+
+## Related decisions, deliberately not made here
+
+The companion document *0001-entity-model-revision.md* attached several
+further questions to this ADR as gates on its schema. With no new table
+here, none of them is a gate any more. They are recorded so they are not
+lost:
+
+- **Client principal versus client registration** (the CIMD row problem).
+  Its own ADR. This revision adds nothing that references `Application`,
+  so it forecloses nothing.
+- **The resource-server introspection cache sharing `AccessToken`.** Its
+  own ADR, best taken together with RFC 9068, since both need a token
+  object that is not a row. The one constraint from here is invariant 1.
+- **A `cnf` binding slot** for DPoP and mutual TLS, and **an
+  `authorization_details` column** for RFC 9396. Added with those
+  features. Nothing is reserved in advance.
+- **Two defects the companion found are not design questions** and should
+  be fixed on their own: `client_id` is 255 characters wide on
+  `Application` and 100 on `DeviceGrant` and the stored authorization
+  request, so a CIMD client with a long URL can fail where pushed
+  authorization requests are required; and the introspection endpoint's
+  token lookup, which is to be handled through the security process.
 
 ## Open questions
 
-1. **client_credentials granularity** — one `Authorization` per application,
-   or per (application × scope set)? Per-application with a scope superset
-   is proposed above; per-scope-set gives cleaner audit at the cost of row
-   churn.
-2. **Consent presentation** — *Resolved: derivation is not enough.*
-   Per-event `Authorization` rows stay as the lineage record; remembered
-   consent gets its own (user × client) record in Phase 4, for the reasons
-   in *Authorization is a lineage record, not the consent ledger*.
-3. **Does terminating a Django session terminate the OP `Session`?**
-   *Resolved: yes, in Phase 2.* Django sends ``user_logged_out`` before
-   ``logout()`` flushes the session, so a signal receiver can still read the
-   ``sid`` from the Django session and terminate the OP `Session`
-   (``reason="logout"``). Already-terminated sessions are left untouched, so
-   RP-initiated logout (Phase 3) can record its own reason first; the same
-   receiver is where back-channel logout dispatch will hang.
-4. **Retention defaults** for terminated `Session`s and revoked
-   `Authorization`s before `cleartokens` purges them.
-5. **`require_approval="auto"` switch** — *Resolved: deferred.* Phase 1b
-   fixes the coverage rule on the existing token scan; the switch to the
-   consent record is Phase 4, behind a setting.
-6. **Resource coverage for resource-less grants** — the rule above treats
-   "no resource" as a distinct value. Should a deployment be able to opt
-   into "a resource-less grant covers any resource" for backwards
-   compatibility with how tokens behaved before RFC 8707 support?
-7. **Upstream-authority hook shape** — a validator method returning
-   `(authenticated_at, upstream_session_reference | None)` is proposed; is
-   the upstream reference wanted on `Session` now (nullable column) or in
-   a later migration?
-8. **Re-authentication of a different user in the same browser** — Django
-   flushes the session, so the old `sid` is lost client-side while its
-   `Session` row stays live. Should the `user_logged_in` receiver terminate
-   the previous user's OP session (`reason="superseded"`)?
+1. **Device flow and logout.** The approving browser's `sid` is recorded on
+   the device's tokens. Should ending that browser session revoke them?
+   The device is a different user agent, and its tokens are usually meant
+   to outlive the browser. Proposed: record the `sid`, and exclude
+   device-flow families from step 2 of termination unless a setting says
+   otherwise.
+2. **A different user logging in in the same browser.** Django flushes the
+   session without sending `user_logged_out`, so the previous user's `sid`
+   is never terminated. Should the `user_logged_in` receiver terminate it?
+   (Revision 2, question 8.)
+3. **A logout request whose `id_token_hint` names another session.** When
+   the hint's `sid` differs from the current Django session's, which one is
+   terminated: the hint's, the browser's, or both?
+4. **One `sid` for all RPs, or one per RP.** Proposed: one value now; a
+   per-RP value derived from it later if correlation between RPs becomes a
+   concern.
+5. **`offline_access` and plain OAuth clients.** Should session-scoped
+   logout spare chains of clients that are not OpenID Connect clients, or
+   follow the scope strictly?
+6. **Hook shape.** One method returning `(sid, authenticated_at)`, or two.
+   (Revision 2, question 7.)
+7. **Concrete, not swappable, for future tables.** Stated above as a rule.
+   It reverses the convention every existing model follows and should be
+   confirmed explicitly.
+8. **When session-scoped logout becomes the default.**
+9. **Resource coverage for resource-less grants.** Whether a deployment
+   may opt into "a resource-less grant covers any resource". (Revision 2,
+   question 6.)
 
 ## Revision log
 
-**Revision 2 (2026-10-02)** — incorporates the external design review
-posted on #1723. Each point was checked against the code before being
-adopted.
+**Revision 3 (2026-12-16)** — identifiers first.
 
-- **Consent coverage needs the resource as well as the scope** (accepted).
-  `Authorization` gains `resource` (and keeps the reserved
-  `authorization_details`); a coverage rule is defined over the triple.
-  Verified: `Grant`, `AccessToken` and `RefreshToken` carry a `resource`
-  list today and the token endpoint narrows by it, while
-  `require_approval="auto"` compares scopes only.
-- **Lazy session creation does not establish the authentication time**
-  (accepted). The source of `authenticated_at` is now specified: a
-  `user_logged_in` receiver, an upstream-authority hook, and `last_login`
-  only as a documented fallback. Re-authentication semantics are defined
-  (same `sid`, session time updated, per-authorization snapshot) so
-  refreshed ID tokens satisfy OIDC Core §12.2.
-- **Separate remembered consent from the lifecycle of one token chain**
-  (accepted). `Authorization` is explicitly the issuance/lineage record;
-  what sets and does not set `revoked_at` is enumerated; session
-  termination no longer touches it; the consent record and the
-  auto-approval switch move to a later phase. Open questions 2 and 5 are
-  resolved accordingly.
-- **Correct the deletion argument** (accepted; applies to the companion
-  *entity-model revision* document). Its §6 claimed that `CASCADE` on
-  `Authorization.application` plus `RESTRICT` on token→`Authorization`
-  makes `Application.delete()` fail. It does not: Django's collector
-  allows a `RESTRICT` reference whose referring rows are collected by
-  `CASCADE` in the same deletion, and the tokens' `application` FKs are
-  `CASCADE`. Reproduced on Django 5.2 with a three-model fixture. The
-  `client_id`-as-principal proposal stands on its own grounds (RFC 9068's
-  mandatory `client_id` claim, CIMD/federation clients, the server survey);
-  the *Deletion semantics* section above now states the `SET_NULL` choice
-  as a history-preservation policy rather than as a fix for a failing
-  delete.
-- **Update the lifetime rationale against current code** (accepted; applies
-  to the companion document §12 and the lifetime comments on #1723).
-  `validate_refresh_token` now enforces `REFRESH_TOKEN_EXPIRE_SECONDS` at
-  validation time, sliding from the paired access token's `expires`;
-  enforcement no longer depends on `cleartokens` running. What remains for
-  this ADR is unchanged: there is no *absolute* lifetime (rotation slides
-  the window indefinitely), no per-token lifetime, and no reaper for
-  abandoned chains, and the enforcement relies on a paired access token
-  existing. `Authorization.created` / `Session` remain the anchors for
-  those.
+- **Representation changed; semantics kept.** The `Authorization` and
+  `Session` models are replaced by `token_family`, `sid` and
+  `authenticated_at` on existing rows. The coverage rule, the distinction
+  between revoking and terminating, the sources of `authenticated_at` and
+  the deferral of the consent record are carried over from revision 2
+  unchanged. The reasons are under *Alternatives considered*.
+- **The relationship between the Django session and the OP session is
+  stated**, and the session's scope (per user agent, across applications)
+  is argued, not assumed.
+- **Three statements in earlier revisions were corrected against the
+  specs and the code.** Back-Channel Logout does not require `sid`; a
+  Logout Token may carry `sub` alone, so #1573 does not depend on this
+  ADR. The OpenID Connect definition of a Session is relative to a relying
+  party, not to the OP. And since #1013 the login time is recorded per
+  session and enforced for `max_age`; what remains wrong is that the
+  `auth_time` claim is still read from `user.last_login`.
+- **The companion document's schema gates are released.** See *Related
+  decisions, deliberately not made here*.
+- **Phases renumbered as steps**, each landing its own columns.
+
+**Revision 2 (2026-10-02)** — incorporated the external design review
+posted on #1723: `resource` added to what an authorization records and a
+coverage rule defined over it; the source of the authentication time
+specified, with a per-authorization snapshot so refreshed ID Tokens satisfy
+OpenID Connect Core §12.2; remembered consent separated from the lifecycle
+of one token chain and deferred; the deletion argument in the companion
+document corrected; the lifetime rationale updated for refresh-token expiry
+being enforced at validation. The full text of revision 2 is in this
+file's history.
