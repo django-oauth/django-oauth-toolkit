@@ -835,6 +835,22 @@ class TestHashedStorageRotatedRefreshTokenReuse(TestCase):
         rt2.refresh_from_db()
         self.assertIsNone(rt2.revoked)
 
+    def test_refusal_is_a_json_error_response_that_is_not_cached(self):
+        # RFC 6749 section 5.2: the error is an application/json body; section 5.1: a
+        # token endpoint response carries Cache-Control: no-store and Pragma: no-cache.
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        self._issue_pair("access-1", "refresh-1")
+        self.assertEqual(self._refresh("refresh-1").status_code, 200)
+
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 400)
+        self.assertEqual(json.loads(retry.content)["error"], "invalid_grant")
+        self.assertEqual(retry["Content-Type"], "application/json")
+        self.assertEqual(retry["Cache-Control"], "no-store")
+        self.assertEqual(retry["Pragma"], "no-cache")
+
 
 # ---------------------------------------------------------------------------
 # Deploy-time system checks
