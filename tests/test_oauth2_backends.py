@@ -5,6 +5,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory
 from django.utils.timezone import now, timedelta
+from oauthlib.oauth2 import InvalidClientError, OAuth2Error
 
 from oauth2_provider.core.backends_oauthlib import (
     _AUTHENTICATED_CLIENT_ATTRIBUTE,
@@ -114,6 +115,60 @@ class TestOAuthLibCoreBackendErrorHandling(TestCase):
             json.loads(body),
             {"error": "invalid_request", "error_description": "URL query parameters are not allowed"},
         )
+
+    def test_create_token_response_query_params_error_headers(self):
+        # The error escapes oauthlib's token endpoint, so the backend adds the headers
+        # oauthlib sends on its own error and token responses (RFC 6749 sections 5.1, 5.2).
+        request = self.factory.post(
+            "/o/token/?test=foo",
+            "grant_type=password&username=john&password=123456",
+            content_type="application/x-www-form-urlencoded",
+        )
+        uri, headers, body, status = self.oauthlib_core.create_token_response(request)
+
+        self.assertEqual(status, 400)
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Pragma"], "no-cache")
+
+    def test_create_token_response_error_keeps_its_www_authenticate_header(self):
+        request = self.factory.post(
+            "/o/token/", "grant_type=password", content_type="application/x-www-form-urlencoded"
+        )
+        error = InvalidClientError(description="bad client")
+        with mock.patch.object(self.oauthlib_core.server, "create_token_response", side_effect=error):
+            uri, headers, body, status = self.oauthlib_core.create_token_response(request)
+
+        self.assertEqual(status, 401)
+        self.assertEqual(
+            headers,
+            {
+                "WWW-Authenticate": error.headers["WWW-Authenticate"],
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store",
+                "Pragma": "no-cache",
+            },
+        )
+
+    def test_create_token_response_error_header_wins_over_defaults(self):
+        class PrivateCacheError(OAuth2Error):
+            error = "invalid_request"
+
+            @property
+            def headers(self):
+                return {"Cache-Control": "private"}
+
+        request = self.factory.post(
+            "/o/token/", "grant_type=password", content_type="application/x-www-form-urlencoded"
+        )
+        with mock.patch.object(
+            self.oauthlib_core.server, "create_token_response", side_effect=PrivateCacheError()
+        ):
+            uri, headers, body, status = self.oauthlib_core.create_token_response(request)
+
+        self.assertEqual(headers["Cache-Control"], "private")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(headers["Pragma"], "no-cache")
 
     def test_create_revocation_response_valid(self):
         AccessTokenModel.objects.create(
