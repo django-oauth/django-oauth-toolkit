@@ -934,6 +934,22 @@ class TestHashedStorageRotatedRefreshTokenReuse(TestCase):
         self.assertEqual(retry_body["access_token"], first_body["access_token"])
         self.assertEqual(retry_body["refresh_token"], first_body["refresh_token"])
 
+    def test_tokens_rotated_in_plaintext_are_returned_after_hashed_storage_is_turned_on(self):
+        # The rotation's tokens were stored in plaintext, so a retry within the grace
+        # period returns them even though hashed storage is on now.
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        self._issue_pair("access-1", "refresh-1")
+        first = self._refresh("refresh-1")
+        self.assertEqual(first.status_code, 200)
+
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 200)
+        first_body, retry_body = json.loads(first.content), json.loads(retry.content)
+        self.assertEqual(retry_body["access_token"], first_body["access_token"])
+        self.assertEqual(retry_body["refresh_token"], first_body["refresh_token"])
+
 
 # ---------------------------------------------------------------------------
 # Deploy-time system checks
