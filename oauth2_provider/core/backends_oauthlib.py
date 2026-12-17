@@ -332,7 +332,17 @@ class OAuthLibCore:
             uri = headers.get("Location", None)
             return uri, headers, body, status
         except OAuth2Error as exc:
-            return None, exc.headers, exc.json, exc.status_code
+            # oauthlib adds these headers to the errors it answers itself; an error that
+            # escapes it (for example one raised while saving the token) carries only its
+            # own headers. RFC 6749 section 5.2 puts the error in an application/json body
+            # and section 5.1 forbids caching token endpoint responses.
+            headers = {
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store",
+                "Pragma": "no-cache",
+                **exc.headers,
+            }
+            return None, headers, exc.json, exc.status_code
 
     def create_revocation_response(self, request):
         """
