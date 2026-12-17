@@ -899,6 +899,41 @@ class TestHashedStorageRotatedRefreshTokenReuse(TestCase):
         reissued = RefreshToken.objects.get(access_token=at2)
         self.assertEqual(reissued.token_checksum, hashlib.sha256(b"loser-refresh").hexdigest())
 
+    def test_tokens_rotated_under_hashed_storage_stay_refused_after_it_is_turned_off(self):
+        # What decides the retry is how the rotation's tokens were stored, not the
+        # current setting.
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self._issue_pair("access-1", "refresh-1")
+        first = self._refresh("refresh-1")
+        self.assertEqual(first.status_code, 200)
+        winner = json.loads(first.content)
+
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = False
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 400)
+        self.assertEqual(json.loads(retry.content)["error"], "invalid_grant")
+        self.assertTrue(self._authenticates(winner["access_token"]))
+        self.assertEqual(self._refresh(winner["refresh_token"]).status_code, 200)
+
+    def test_token_issued_under_hashed_storage_rotated_after_it_is_turned_off_is_returned(self):
+        # The presented refresh token was stored hashed, but the rotation's tokens are
+        # plaintext, so a retry within the grace period returns them.
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self._issue_pair("access-1", "refresh-1")
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = False
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+
+        first = self._refresh("refresh-1")
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(retry.status_code, 200)
+        first_body, retry_body = json.loads(first.content), json.loads(retry.content)
+        self.assertEqual(retry_body["access_token"], first_body["access_token"])
+        self.assertEqual(retry_body["refresh_token"], first_body["refresh_token"])
+
 
 # ---------------------------------------------------------------------------
 # Deploy-time system checks
