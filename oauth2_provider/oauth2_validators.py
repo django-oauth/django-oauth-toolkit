@@ -1026,7 +1026,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
 
                 # If the refresh token has already been used to create an
                 # access token (ie it's within the grace period), return that
-                # access token
+                # access token, or refuse the request if it is stored hashed
                 if not previous_access_token:
                     access_token = self._create_access_token(
                         expires,
@@ -1055,6 +1055,17 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                         existing_refresh_token = self._create_refresh_token(
                             request, refresh_token_code, previous_access_token, refresh_token_instance
                         )
+                    if not previous_access_token.token or not existing_refresh_token.token:
+                        # Under COMPLIANT_BCP_RFC9700_TOKEN_STORAGE the plaintext of the
+                        # previously issued tokens is not stored, so they cannot be returned
+                        # again. Refuse the request rather than answering with empty tokens
+                        # (#2002); raising rolls back ``save_bearer_token``'s transaction, so
+                        # the tokens the other request issued stay untouched and valid.
+                        log.debug(
+                            "Refresh token refused: it was already rotated and the tokens issued "
+                            "for it are stored hashed"
+                        )
+                        raise errors.InvalidGrantError(request=request)
                     token["access_token"] = previous_access_token.token
                     token["refresh_token"] = existing_refresh_token.token
                     token["scope"] = previous_access_token.scope

@@ -422,6 +422,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #2002 With `COMPLIANT_BCP_RFC9700_TOKEN_STORAGE` enabled and `ROTATE_REFRESH_TOKEN` on, a refresh
+  request whose refresh token another request already rotated no longer fails with an HTTP 500
+  (`AccessToken.DoesNotExist`). The tokens issued by the other request are stored hashed, so they
+  cannot be returned again; the request is now refused with `invalid_grant`. This covers two
+  requests refreshing the same token concurrently and a retry within
+  `REFRESH_TOKEN_GRACE_PERIOD_SECONDS`. The refusal changes no token, so the tokens the other request
+  issued stay valid and the token family is not revoked. With plaintext storage, a retry within the
+  grace period still returns the previously issued tokens.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

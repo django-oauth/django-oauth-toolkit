@@ -682,7 +682,11 @@ for the full mapping and a copy/paste compliant settings block.
     Default: ``False``. When ``True``, access and refresh tokens are stored hashed
     rather than in cleartext (RFC 9700 §4). Incompatible with a non-zero
     ``REFRESH_TOKEN_GRACE_PERIOD_SECONDS`` (``manage.py check --deploy`` raises
-    ``oauth2_provider.E001``).
+    ``oauth2_provider.E001``). Because the tokens issued for a rotated refresh token
+    cannot be returned again, a refresh request whose refresh token another request
+    already rotated (for example two concurrent refreshes of the same token) is refused
+    with ``invalid_grant``, instead of being answered with the tokens issued earlier.
+    The tokens the other request received stay valid.
 
 The remaining gates are *config-validation* gates: they do not change runtime behavior
 or replace the settings they cover — the canonical setting stays in control. They set
