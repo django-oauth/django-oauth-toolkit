@@ -1026,7 +1026,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
 
                 # If the refresh token has already been used to create an
                 # access token (ie it's within the grace period), return that
-                # access token
+                # access token, or refuse the request if it is stored hashed
                 if not previous_access_token:
                     access_token = self._create_access_token(
                         expires,
@@ -1041,6 +1041,18 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                 else:
                     # make sure that the token data we're returning matches
                     # the existing token
+                    # Under COMPLIANT_BCP_RFC9700_TOKEN_STORAGE the plaintext of the
+                    # previously issued tokens is not stored, so a token without it cannot be
+                    # returned again. Refuse the request rather than answering with an empty
+                    # token (#2002); raising rolls back ``save_bearer_token``'s transaction, so
+                    # the tokens the other request issued stay untouched and valid. The access
+                    # token is checked first, so no refresh token is re-issued for a refusal.
+                    if not previous_access_token.token:
+                        log.debug(
+                            "Refresh token refused: it was already rotated and the access token "
+                            "issued for it is stored hashed"
+                        )
+                        raise errors.InvalidGrantError(request=request)
                     existing_refresh_token = RefreshToken.objects.filter(
                         access_token=previous_access_token
                     ).first()
@@ -1051,12 +1063,22 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                         # refresh token for it instead of dereferencing ``None`` (#1687).
                         # Creating a fresh *access* token here would violate the OneToOne
                         # ``AccessToken.source_refresh_token`` constraint, since the surviving
-                        # access token already occupies that relation.
-                        existing_refresh_token = self._create_refresh_token(
+                        # access token already occupies that relation. Its plaintext is
+                        # ``refresh_token_code``, even when the stored column is redacted.
+                        self._create_refresh_token(
                             request, refresh_token_code, previous_access_token, refresh_token_instance
                         )
+                        previous_refresh_token_code = refresh_token_code
+                    elif existing_refresh_token.token:
+                        previous_refresh_token_code = existing_refresh_token.token
+                    else:
+                        log.debug(
+                            "Refresh token refused: it was already rotated and the refresh token "
+                            "issued for it is stored hashed"
+                        )
+                        raise errors.InvalidGrantError(request=request)
                     token["access_token"] = previous_access_token.token
-                    token["refresh_token"] = existing_refresh_token.token
+                    token["refresh_token"] = previous_refresh_token_code
                     token["scope"] = previous_access_token.scope
 
         # No refresh token should be created, just access token

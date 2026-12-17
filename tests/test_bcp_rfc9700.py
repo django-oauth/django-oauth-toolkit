@@ -8,7 +8,9 @@ behavior is enforced.
 
 import hashlib
 import json
+import uuid
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -16,9 +18,17 @@ from django.core import checks
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
+from oauthlib.common import Request as OauthlibRequest
+from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 
 from oauth2_provider.core.utils import add_iss_to_redirect
-from oauth2_provider.models import get_access_token_model, get_application_model, set_token_value
+from oauth2_provider.models import (
+    get_access_token_model,
+    get_application_model,
+    get_refresh_token_model,
+    set_token_value,
+)
+from oauth2_provider.oauth2_validators import OAuth2Validator
 from oauth2_provider.views import ProtectedResourceView
 
 from . import presets
@@ -28,6 +38,7 @@ from .utils import get_basic_auth_header, post_form
 
 Application = get_application_model()
 AccessToken = get_access_token_model()
+RefreshToken = get_refresh_token_model()
 UserModel = get_user_model()
 
 CLEARTEXT_SECRET = "1234567890abcdefghijklmnopqrstuvwxyz"
@@ -666,6 +677,278 @@ class TestHashedNonRotatingRefreshToken(TestCase):
         self.assertEqual(second.status_code, 200)
         # Non-rotating: the same (non-blank) refresh token is returned.
         self.assertEqual(json.loads(second.content)["refresh_token"], refresh)
+
+
+@pytest.mark.usefixtures("oauth2_settings")
+class TestHashedStorageRotatedRefreshTokenReuse(TestCase):
+    """
+    A refresh token that another request already rotated cannot be answered with the
+    tokens that request issued when they are stored hashed: their plaintext is gone.
+    The request is refused with ``invalid_grant`` instead of failing with a 500, and
+    the tokens the other request issued keep working (#2002).
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = UserModel.objects.create_user("rr", "rr@example.com", "123456")
+        cls.application = Application.objects.create(
+            name="rotated",
+            user=cls.user,
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris="https://example.org",
+            client_secret=CLEARTEXT_SECRET,
+        )
+
+    def setUp(self):
+        self.oauth2_settings.ROTATE_REFRESH_TOKEN = True
+
+    def _issue_pair(self, raw_access, raw_refresh, source_refresh_token=None, token_family=None):
+        access_token = AccessToken(
+            user=self.user,
+            application=self.application,
+            scope="read write",
+            expires=timezone.now() + timedelta(hours=1),
+            source_refresh_token=source_refresh_token,
+        )
+        set_token_value(access_token, raw_access)
+        access_token.save()
+        refresh_token = RefreshToken(
+            user=self.user,
+            application=self.application,
+            access_token=access_token,
+            token_family=token_family or uuid.uuid4(),
+        )
+        set_token_value(refresh_token, raw_refresh)
+        refresh_token.save()
+        return access_token, refresh_token
+
+    def _refresh(self, raw_refresh):
+        return post_form(
+            self.client,
+            reverse("oauth2_provider:token"),
+            data={"grant_type": "refresh_token", "refresh_token": raw_refresh},
+            **get_basic_auth_header(self.application.client_id, CLEARTEXT_SECRET),
+        )
+
+    def _authenticates(self, raw_access):
+        request = RequestFactory().get("/fake-resource", HTTP_AUTHORIZATION="Bearer " + raw_access)
+        request.user = self.user
+        return ResourceView.as_view()(request) == "This is a protected resource"
+
+    def _row_counts(self):
+        return AccessToken.objects.count(), RefreshToken.objects.count()
+
+    def _losing_request(self, refresh_token_seen):
+        """The token request that lost the race, as ``validate_refresh_token`` left it."""
+        request = OauthlibRequest("/token/")
+        request.grant_type = "refresh_token"
+        request.client = self.application
+        request.user = self.user
+        request.refresh_token_instance = refresh_token_seen
+        token = {
+            "access_token": "loser-access",
+            "refresh_token": "loser-refresh",
+            "scope": "read write",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+        }
+        return token, request
+
+    def _simulate_winner(self, rt1, raw_access, raw_refresh):
+        """Rotate ``rt1`` as the winning concurrent request did."""
+        rt1.revoke()
+        rt1.refresh_from_db()
+        return self._issue_pair(
+            raw_access, raw_refresh, source_refresh_token=rt1, token_family=rt1.token_family
+        )
+
+    def test_retry_within_grace_period_is_refused_with_invalid_grant(self):
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self.oauth2_settings.REFRESH_TOKEN_REUSE_PROTECTION = True
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        self._issue_pair("access-1", "refresh-1")
+
+        first = self._refresh("refresh-1")
+        self.assertEqual(first.status_code, 200)
+        winner = json.loads(first.content)
+        counts = self._row_counts()
+
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 400)
+        self.assertEqual(json.loads(retry.content)["error"], "invalid_grant")
+        self.assertEqual(self._row_counts(), counts)
+        winner_refresh = RefreshToken.objects.get(
+            token_checksum=hashlib.sha256(winner["refresh_token"].encode()).hexdigest()
+        )
+        self.assertIsNone(winner_refresh.revoked)
+        self.assertTrue(self._authenticates(winner["access_token"]))
+        self.assertEqual(self._refresh(winner["refresh_token"]).status_code, 200)
+
+    def test_concurrent_rotation_is_refused_with_invalid_grant(self):
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        _, rt1 = self._issue_pair("access-1", "refresh-1")
+        refresh_token_seen = RefreshToken.objects.get(pk=rt1.pk)
+        at2, rt2 = self._simulate_winner(rt1, "access-2", "refresh-2")
+        self.assertEqual((at2.token, rt2.token), ("", ""))
+        counts = self._row_counts()
+        token, request = self._losing_request(refresh_token_seen)
+
+        with self.assertRaises(InvalidGrantError):
+            OAuth2Validator().save_bearer_token(token, request)
+
+        self.assertEqual(self._row_counts(), counts)
+        rt2.refresh_from_db()
+        self.assertIsNone(rt2.revoked)
+        self.assertEqual(rt2.access_token_id, at2.pk)
+        self.assertTrue(self._authenticates("access-2"))
+
+    def test_refused_when_only_the_refresh_token_is_hashed(self):
+        # The previously issued access token predates hashed storage, its refresh token
+        # does not: the pair still cannot be returned again.
+        _, rt1 = self._issue_pair("access-1", "refresh-1")
+        refresh_token_seen = RefreshToken.objects.get(pk=rt1.pk)
+        rt1.revoke()
+        rt1.refresh_from_db()
+        at2 = AccessToken.objects.create(
+            user=self.user,
+            application=self.application,
+            scope="read write",
+            expires=timezone.now() + timedelta(hours=1),
+            source_refresh_token=rt1,
+            token="access-2",
+        )
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        rt2 = RefreshToken(
+            user=self.user, application=self.application, access_token=at2, token_family=rt1.token_family
+        )
+        set_token_value(rt2, "refresh-2")
+        rt2.save()
+        self.assertEqual((at2.token, rt2.token), ("access-2", ""))
+        counts = self._row_counts()
+        token, request = self._losing_request(refresh_token_seen)
+
+        with self.assertRaises(InvalidGrantError):
+            OAuth2Validator().save_bearer_token(token, request)
+
+        self.assertEqual(self._row_counts(), counts)
+        rt2.refresh_from_db()
+        self.assertIsNone(rt2.revoked)
+
+    def test_refusal_is_a_json_error_response_that_is_not_cached(self):
+        # RFC 6749 section 5.2: the error is an application/json body; section 5.1: a
+        # token endpoint response carries Cache-Control: no-store and Pragma: no-cache.
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        self._issue_pair("access-1", "refresh-1")
+        self.assertEqual(self._refresh("refresh-1").status_code, 200)
+
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 400)
+        self.assertEqual(json.loads(retry.content)["error"], "invalid_grant")
+        self.assertEqual(retry["Content-Type"], "application/json")
+        self.assertEqual(retry["Cache-Control"], "no-store")
+        self.assertEqual(retry["Pragma"], "no-cache")
+
+    def _winner_without_refresh_token(self, rt1, raw_access):
+        """The winner's access token survives, its refresh token row is gone."""
+        rt1.revoke()
+        rt1.refresh_from_db()
+        at2, rt2 = self._issue_pair(
+            raw_access, "refresh-2", source_refresh_token=rt1, token_family=rt1.token_family
+        )
+        RefreshToken.objects.filter(pk=rt2.pk).delete()
+        return at2
+
+    def test_hashed_access_token_is_refused_before_reissuing_a_refresh_token(self):
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        _, rt1 = self._issue_pair("access-1", "refresh-1")
+        refresh_token_seen = RefreshToken.objects.get(pk=rt1.pk)
+        at2 = self._winner_without_refresh_token(rt1, "access-2")
+        self.assertEqual(at2.token, "")
+        counts = self._row_counts()
+        token, request = self._losing_request(refresh_token_seen)
+        validator = OAuth2Validator()
+
+        with mock.patch.object(
+            validator, "_create_refresh_token", wraps=validator._create_refresh_token
+        ) as create_refresh_token:
+            with self.assertRaises(InvalidGrantError):
+                validator.save_bearer_token(token, request)
+
+        create_refresh_token.assert_not_called()
+        self.assertEqual(self._row_counts(), counts)
+
+    def test_plaintext_access_token_gets_a_reissued_refresh_token_under_hashed_storage(self):
+        # The previously issued access token predates hashed storage and its refresh
+        # token is gone: the re-issued refresh token's plaintext is in hand, so the pair
+        # can be returned even though the stored column is redacted.
+        _, rt1 = self._issue_pair("access-1", "refresh-1")
+        refresh_token_seen = RefreshToken.objects.get(pk=rt1.pk)
+        at2 = self._winner_without_refresh_token(rt1, "access-2")
+        self.assertEqual(at2.token, "access-2")
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        token, request = self._losing_request(refresh_token_seen)
+
+        OAuth2Validator().save_bearer_token(token, request)
+
+        self.assertEqual(token["access_token"], "access-2")
+        self.assertEqual(token["refresh_token"], "loser-refresh")
+        reissued = RefreshToken.objects.get(access_token=at2)
+        self.assertEqual(reissued.token_checksum, hashlib.sha256(b"loser-refresh").hexdigest())
+
+    def test_tokens_rotated_under_hashed_storage_stay_refused_after_it_is_turned_off(self):
+        # What decides the retry is how the rotation's tokens were stored, not the
+        # current setting.
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self._issue_pair("access-1", "refresh-1")
+        first = self._refresh("refresh-1")
+        self.assertEqual(first.status_code, 200)
+        winner = json.loads(first.content)
+
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = False
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 400)
+        self.assertEqual(json.loads(retry.content)["error"], "invalid_grant")
+        self.assertTrue(self._authenticates(winner["access_token"]))
+        self.assertEqual(self._refresh(winner["refresh_token"]).status_code, 200)
+
+    def test_token_issued_under_hashed_storage_rotated_after_it_is_turned_off_is_returned(self):
+        # The presented refresh token was stored hashed, but the rotation's tokens are
+        # plaintext, so a retry within the grace period returns them.
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self._issue_pair("access-1", "refresh-1")
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = False
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+
+        first = self._refresh("refresh-1")
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(retry.status_code, 200)
+        first_body, retry_body = json.loads(first.content), json.loads(retry.content)
+        self.assertEqual(retry_body["access_token"], first_body["access_token"])
+        self.assertEqual(retry_body["refresh_token"], first_body["refresh_token"])
+
+    def test_tokens_rotated_in_plaintext_are_returned_after_hashed_storage_is_turned_on(self):
+        # The rotation's tokens were stored in plaintext, so a retry within the grace
+        # period returns them even though hashed storage is on now.
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 120
+        self._issue_pair("access-1", "refresh-1")
+        first = self._refresh("refresh-1")
+        self.assertEqual(first.status_code, 200)
+
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        retry = self._refresh("refresh-1")
+
+        self.assertEqual(retry.status_code, 200)
+        first_body, retry_body = json.loads(first.content), json.loads(retry.content)
+        self.assertEqual(retry_body["access_token"], first_body["access_token"])
+        self.assertEqual(retry_body["refresh_token"], first_body["refresh_token"])
 
 
 # ---------------------------------------------------------------------------

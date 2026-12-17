@@ -422,6 +422,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #2002 With `ROTATE_REFRESH_TOKEN` on, a refresh request whose refresh token another request
+  already rotated no longer fails with an HTTP 500 (`AccessToken.DoesNotExist`) when the tokens
+  that rotation issued were stored hashed (`COMPLIANT_BCP_RFC9700_TOKEN_STORAGE`). Their plaintext
+  was never stored, so they cannot be returned again; the request is now refused with
+  `invalid_grant`, whatever the setting is now. This covers a request that was accepted while
+  another request rotated the same token (two overlapping refreshes) and a retry within
+  `REFRESH_TOKEN_GRACE_PERIOD_SECONDS`. In those cases the refusal changes no access or
+  refresh token, so the tokens the other request issued stay valid and the token family is not
+  revoked. A replay that arrives after the rotation is complete and outside any grace period is
+  rejected as before, and with `REFRESH_TOKEN_REUSE_PROTECTION` it revokes the token family. For
+  every grant except the device code grant, an error that escapes oauthlib's token endpoint is now
+  sent as `application/json` with `Cache-Control: no-store` and `Pragma: no-cache` instead of as
+  `text/html` without those headers. This covers the refusal above, other errors raised while saving
+  tokens, and the `invalid_request` answer to URL query parameters on a token request. The headers
+  now match the ones oauthlib sends on its own error responses and on token responses (RFC 6749
+  section 5.1).
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming
