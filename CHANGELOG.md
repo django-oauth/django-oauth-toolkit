@@ -431,9 +431,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh token, so the tokens the other request issued stay valid and the token family is not
   revoked. A replay that arrives after the rotation is complete and outside any grace period is
   rejected as before, and with `REFRESH_TOKEN_REUSE_PROTECTION` it revokes the token family. With
-  plaintext storage, a retry within the grace period still returns the previously issued tokens,
-  except tokens issued while hashed storage was on: their plaintext was never stored, so they stay
-  refused after the setting is turned off. For every grant except the device code grant, an error
+  plaintext storage, a retry within the grace period still returns the previously issued tokens.
+  What decides is how the rotation stored those tokens, not the current setting: tokens issued by
+  a rotation while hashed storage was on cannot be returned even after it is turned off. For every grant except the device code grant, an error
   that escapes oauthlib's token endpoint is now sent as `application/json` with
   `Cache-Control: no-store` and `Pragma: no-cache` instead of as `text/html` without those headers.
   This covers the refusal above, other errors raised while saving tokens, and the
