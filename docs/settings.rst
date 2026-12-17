@@ -690,9 +690,9 @@ for the full mapping and a copy/paste compliant settings block.
     refresh token, so the tokens the other request received stay valid. A replay that
     arrives after the rotation is complete and outside any grace period is rejected by
     ``validate_refresh_token`` as before, and with ``REFRESH_TOKEN_REUSE_PROTECTION``
-    it revokes the token family. Tokens issued while this setting was ``True`` stay
-    refused on such a retry even after it is turned off, because their plaintext was
-    never stored.
+    it revokes the token family. Tokens issued while this setting was ``True`` are still
+    refused on a retry within ``REFRESH_TOKEN_GRACE_PERIOD_SECONDS`` after the setting is
+    turned off, because their plaintext was never stored.
 
 The remaining gates are *config-validation* gates: they do not change runtime behavior
 or replace the settings they cover — the canonical setting stays in control. They set
