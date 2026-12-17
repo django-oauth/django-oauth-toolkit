@@ -10,6 +10,7 @@ import hashlib
 import json
 import uuid
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -850,6 +851,53 @@ class TestHashedStorageRotatedRefreshTokenReuse(TestCase):
         self.assertEqual(retry["Content-Type"], "application/json")
         self.assertEqual(retry["Cache-Control"], "no-store")
         self.assertEqual(retry["Pragma"], "no-cache")
+
+    def _winner_without_refresh_token(self, rt1, raw_access):
+        """The winner's access token survives, its refresh token row is gone."""
+        rt1.revoke()
+        rt1.refresh_from_db()
+        at2, rt2 = self._issue_pair(
+            raw_access, "refresh-2", source_refresh_token=rt1, token_family=rt1.token_family
+        )
+        RefreshToken.objects.filter(pk=rt2.pk).delete()
+        return at2
+
+    def test_hashed_access_token_is_refused_before_reissuing_a_refresh_token(self):
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        _, rt1 = self._issue_pair("access-1", "refresh-1")
+        refresh_token_seen = RefreshToken.objects.get(pk=rt1.pk)
+        at2 = self._winner_without_refresh_token(rt1, "access-2")
+        self.assertEqual(at2.token, "")
+        counts = self._row_counts()
+        token, request = self._losing_request(refresh_token_seen)
+        validator = OAuth2Validator()
+
+        with mock.patch.object(
+            validator, "_create_refresh_token", wraps=validator._create_refresh_token
+        ) as create_refresh_token:
+            with self.assertRaises(InvalidGrantError):
+                validator.save_bearer_token(token, request)
+
+        create_refresh_token.assert_not_called()
+        self.assertEqual(self._row_counts(), counts)
+
+    def test_plaintext_access_token_gets_a_reissued_refresh_token_under_hashed_storage(self):
+        # The previously issued access token predates hashed storage and its refresh
+        # token is gone: the re-issued refresh token's plaintext is in hand, so the pair
+        # can be returned even though the stored column is redacted.
+        _, rt1 = self._issue_pair("access-1", "refresh-1")
+        refresh_token_seen = RefreshToken.objects.get(pk=rt1.pk)
+        at2 = self._winner_without_refresh_token(rt1, "access-2")
+        self.assertEqual(at2.token, "access-2")
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        token, request = self._losing_request(refresh_token_seen)
+
+        OAuth2Validator().save_bearer_token(token, request)
+
+        self.assertEqual(token["access_token"], "access-2")
+        self.assertEqual(token["refresh_token"], "loser-refresh")
+        reissued = RefreshToken.objects.get(access_token=at2)
+        self.assertEqual(reissued.token_checksum, hashlib.sha256(b"loser-refresh").hexdigest())
 
 
 # ---------------------------------------------------------------------------
