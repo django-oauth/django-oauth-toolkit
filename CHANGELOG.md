@@ -431,10 +431,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refresh token, so the tokens the other request issued stay valid and the token family is not
   revoked. A replay that arrives after the rotation is complete and outside any grace period is
   rejected as before, and with `REFRESH_TOKEN_REUSE_PROTECTION` it revokes the token family. With
-  plaintext storage, a retry within the grace period still returns the previously issued tokens.
-  The refusal, and any other error raised while the token endpoint saves tokens, is now sent as
-  `application/json` with `Cache-Control: no-store` and `Pragma: no-cache` (RFC 6749 sections 5.1
-  and 5.2) instead of as `text/html` without those headers.
+  plaintext storage, a retry within the grace period still returns the previously issued tokens,
+  except tokens issued while hashed storage was on: their plaintext was never stored, so they stay
+  refused after the setting is turned off. For every grant except the device code grant, an error
+  that escapes oauthlib's token endpoint is now sent as `application/json` with
+  `Cache-Control: no-store` and `Pragma: no-cache` instead of as `text/html` without those headers.
+  This covers the refusal above, other errors raised while saving tokens, and the
+  `invalid_request` answer to URL query parameters on a token request. The headers now match the
+  ones oauthlib sends on its own error responses and on token responses (RFC 6749 section 5.1).
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

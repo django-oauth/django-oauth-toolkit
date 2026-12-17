@@ -332,10 +332,11 @@ class OAuthLibCore:
             uri = headers.get("Location", None)
             return uri, headers, body, status
         except OAuth2Error as exc:
-            # oauthlib adds these headers to the errors it answers itself; an error that
-            # escapes it (for example one raised while saving the token) carries only its
-            # own headers. RFC 6749 section 5.2 puts the error in an application/json body
-            # and section 5.1 forbids caching token endpoint responses.
+            # oauthlib adds these headers to the errors it answers itself; any error that
+            # escapes its token endpoint (for example URL query parameters on the request,
+            # or an error raised while saving the token) carries only its own headers. Add
+            # the headers oauthlib sends on its own error responses and on token responses
+            # (RFC 6749 sections 5.1 and 5.2); the error's own headers win on a conflict.
             headers = {
                 "Content-Type": "application/json",
                 "Cache-Control": "no-store",
