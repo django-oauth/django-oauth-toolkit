@@ -563,8 +563,13 @@ REQUIRE_FORM_ENCODED_REQUEST_BODY
 Default: ``False``
 
 When ``True``, a POST to an endpoint that takes the parameters making up the request in an
-``application/x-www-form-urlencoded`` body is answered with ``415 Unsupported Media Type`` and an
-``invalid_request`` error unless it is sent with that media type. It covers the token
+``application/x-www-form-urlencoded`` body is answered with ``400 Bad Request`` and an
+``invalid_request`` error unless it is sent with that media type. That is the error response
+:rfc:`5.2` defines for a malformed request, which the revocation, device authorization and pushed
+authorization request endpoints also use (`RFC 7009 section 2.2.1
+<https://datatracker.ietf.org/doc/html/rfc7009#section-2.2.1>`_, `RFC 8628 section 3.2
+<https://datatracker.ietf.org/doc/html/rfc8628#section-3.2>`_, `RFC 9126 section 2.3
+<https://datatracker.ietf.org/doc/html/rfc9126#section-2.3>`_). It covers the token
 (:rfc:`4.1.3`, :rfc:`4.3.2`, :rfc:`4.4.2` and :rfc:`6`), revocation (`RFC 7009 section 2.1
 <https://datatracker.ietf.org/doc/html/rfc7009#section-2.1>`_), introspection
 (`RFC 7662 section 2.1 <https://datatracker.ietf.org/doc/html/rfc7662#section-2.1>`_), device

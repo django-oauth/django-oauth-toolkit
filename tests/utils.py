@@ -35,7 +35,7 @@ def post_form(client, path, data=None, **extra):
     Use this for requests to the token, revocation, introspection, device authorization
     and pushed authorization request endpoints, whose bodies the specifications define
     as form-encoded. Django's test client encodes a dict as ``multipart/form-data`` by
-    default, which is rejected with HTTP 415 once ``REQUIRE_FORM_ENCODED_REQUEST_BODY``
+    default, which is rejected with HTTP 400 once ``REQUIRE_FORM_ENCODED_REQUEST_BODY``
     is enabled and warns until then; the pytest configuration turns that warning into
     an error, so a test that posts a dict to these endpoints fails. Sequence values are
     sent as repeated parameters, as the multipart encoding did.

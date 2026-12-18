@@ -4,7 +4,8 @@ Tests for ``REQUIRE_FORM_ENCODED_REQUEST_BODY`` (issue #657).
 The OAuth 2.0 endpoints this library serves take the parameters comprising the request
 in an ``application/x-www-form-urlencoded`` body. Enforcement is opt-in: with the setting
 at its ``False`` default every endpoint keeps its previous behavior, and with it ``True``
-a POST sent with any other media type is answered with HTTP 415.
+a POST sent with any other media type is answered with HTTP 400 and ``invalid_request``,
+the error response RFC 6749 section 5.2 defines for a malformed request.
 """
 
 import json
@@ -30,6 +31,10 @@ UserModel = get_user_model()
 
 CLEARTEXT_SECRET = "1234567890abcdefghijklmnopqrstuvwxyz"
 FORM_ENCODED = "application/x-www-form-urlencoded"
+# The part of the error description that only the gate produces. Other errors from these
+# endpoints are also HTTP 400 ``invalid_request``, so a response that the gate did not
+# produce is recognized by the absence of this text, not by its status.
+GATE_REJECTION = f"takes its parameters in an {FORM_ENCODED} request body"
 
 # The endpoints whose request bodies the specifications define as form-encoded. Each is
 # probed with a body that is valid for the endpoint had it been form-encoded, so the
@@ -57,6 +62,15 @@ class BaseTest(TestCase):
             authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS,
             client_secret=CLEARTEXT_SECRET,
         )
+
+    def assertNotRejectedByGate(self, response):
+        self.assertNotIn(GATE_REJECTION.encode(), response.content)
+
+    def assertRejectedByGate(self, response):
+        self.assertEqual(response.status_code, 400)
+        body = response.json()
+        self.assertEqual(body["error"], "invalid_request")
+        self.assertIn(GATE_REJECTION, body["error_description"])
 
     def token_request(self, **kwargs):
         kwargs.update(get_basic_auth_header(self.application.client_id, CLEARTEXT_SECRET))
@@ -122,14 +136,14 @@ class TestFormEncodingNotEnforced(BaseTest):
 
         self.assertEqual([w for w in caught if "REQUIRE_FORM_ENCODED_REQUEST_BODY" in str(w.message)], [])
 
-    def test_no_endpoint_answers_415(self):
+    def test_no_endpoint_is_rejected_by_the_gate(self):
         for url_name, data in FORM_ENCODED_ENDPOINTS:
             with self.subTest(url_name=url_name), self.assertWarns(DeprecationWarning):
                 response = self.client.post(
                     reverse(url_name), data=json.dumps(data), content_type="application/json"
                 )
 
-                self.assertNotEqual(response.status_code, 415)
+                self.assertNotRejectedByGate(response)
 
 
 class TestFormEncodingEnforced(BaseTest):
@@ -158,23 +172,21 @@ class TestFormEncodingEnforced(BaseTest):
             data=json.dumps({"grant_type": "client_credentials"}), content_type="application/json"
         )
 
-        self.assertEqual(response.status_code, 415)
+        self.assertRejectedByGate(response)
         body = response.json()
-        self.assertEqual(body["error"], "invalid_request")
-        self.assertIn(FORM_ENCODED, body["error_description"])
         self.assertIn("RFC 6749 section 3.2", body["error_description"])
         self.assertIn("application/json", body["error_description"])
 
     def test_multipart_body_is_rejected(self):
         response = self.token_request(data={"grant_type": "client_credentials"})
 
-        self.assertEqual(response.status_code, 415)
+        self.assertRejectedByGate(response)
         self.assertIn("multipart/form-data", response.json()["error_description"])
 
     def test_missing_content_type_is_rejected(self):
         response = self.token_request(data=b"", content_type="")
 
-        self.assertEqual(response.status_code, 415)
+        self.assertRejectedByGate(response)
         self.assertIn("no Content-Type header", response.json()["error_description"])
 
     def test_every_form_encoded_endpoint_is_covered(self):
@@ -184,8 +196,7 @@ class TestFormEncodingEnforced(BaseTest):
                     reverse(url_name), data=json.dumps(data), content_type="application/json"
                 )
 
-                self.assertEqual(response.status_code, 415)
-                self.assertEqual(response.json()["error"], "invalid_request")
+                self.assertRejectedByGate(response)
 
     def test_get_requests_are_unaffected(self):
         """A GET carries its parameters in the query string, where no media type applies."""
@@ -196,7 +207,7 @@ class TestFormEncodingEnforced(BaseTest):
         self.oauth2_settings.REQUIRE_FORM_ENCODED_REQUEST_BODY = True
         response = self.client.get(url, data={"token": "no-such-token"})
 
-        self.assertNotEqual(response.status_code, 415)
+        self.assertNotRejectedByGate(response)
         self.assertEqual(response.status_code, enforced_off)
 
     def test_disabled_endpoint_still_reports_not_found(self):
@@ -249,7 +260,7 @@ class TestUserInfoIsNotCovered(TestCase):
             reverse("oauth2_provider:user-info"), data="{}", content_type="application/json"
         )
 
-        self.assertNotEqual(response.status_code, 415)
+        self.assertNotIn(GATE_REJECTION.encode(), response.content)
 
 
 @pytest.mark.usefixtures("oauth2_settings")
