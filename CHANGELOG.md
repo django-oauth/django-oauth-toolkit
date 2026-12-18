@@ -422,6 +422,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #1851 POST requests to the token, revoke_token, introspect, par and device-authorization
+  endpoints without a trailing slash (for example `/o/token`, which many clients use)
+  are served directly. With the default `APPEND_SLASH = True` they were answered with a 301
+  redirect to the slash form, and clients that do not replay a POST after a redirect lost the
+  request. `reverse()` still returns the slash form, so published endpoint URLs do not change. Other endpoints
+  (userinfo, logout, registration) are unchanged.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

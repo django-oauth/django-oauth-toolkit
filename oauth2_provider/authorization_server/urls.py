@@ -8,7 +8,7 @@ the OpenID Connect Provider routes live in
 :mod:`oauth2_provider.authorization_server.oidc.urls`.
 """
 
-from django.urls import path
+from django.urls import path, re_path
 
 from oauth2_provider.authorization_server.views.application import (
     ApplicationDelete,
@@ -62,12 +62,20 @@ server_metadata_urlpatterns = [
 ]
 
 base_urlpatterns = [
+    # Each client-facing endpoint is also served without its trailing slash, so
+    # POSTs to the RFC canonical form are not redirected (and stripped of their
+    # body) by APPEND_SLASH. The unnamed alias keeps reverse() on the slash form.
     path("authorize/", AuthorizationView.as_view(), name="authorize"),
     path("token/", TokenView.as_view(), name="token"),
+    re_path(r"^token$", TokenView.as_view()),
     path("revoke_token/", RevokeTokenView.as_view(), name="revoke-token"),
+    re_path(r"^revoke_token$", RevokeTokenView.as_view()),
     path("introspect/", IntrospectTokenView.as_view(), name="introspect"),
+    re_path(r"^introspect$", IntrospectTokenView.as_view()),
     path("par/", PushedAuthorizationRequestView.as_view(), name="pushed-authorization-request"),
+    re_path(r"^par$", PushedAuthorizationRequestView.as_view()),
     path("device-authorization/", DeviceAuthorizationView.as_view(), name="device-authorization"),
+    re_path(r"^device-authorization$", DeviceAuthorizationView.as_view()),
     path("device/", DeviceUserCodeView.as_view(), name="device"),
     path(
         "device-confirm/<slug:client_id>/<slug:user_code>",
