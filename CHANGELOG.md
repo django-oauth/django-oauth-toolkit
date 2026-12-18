@@ -422,6 +422,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* Include the translation source files in wheels and source distributions so that
+  `django-admin compilemessages` can compile them after installation.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming
