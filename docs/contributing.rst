@@ -106,7 +106,10 @@ For example, to add Deutsch::
 
 Then edit :file:`locale/de/LC_MESSAGES/django.po` to add your translations.
 
-When deploying your app, don't forget to compile the messages with::
+Wheels and source distributions include the :file:`.po` files. To use the
+translations, run the following command from the installed :file:`oauth2_provider`
+directory while preparing your deployment. It requires GNU gettext and writes
+the compiled :file:`.mo` files alongside the source files::
 
     django-admin compilemessages
 
