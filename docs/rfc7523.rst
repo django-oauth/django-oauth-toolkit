@@ -118,7 +118,8 @@ fail closed and any failure surfaces to the client as a plain ``invalid_client``
 * The signature must verify against the registered key material (``kid`` selects the key when
   present).
 * ``exp`` is required, bounded by ``CLIENT_ASSERTION_MAX_LIFETIME``, and ``nbf``/``iat`` must not
-  lie in the future; all time checks tolerate ``CLIENT_ASSERTION_LEEWAY`` seconds of skew.
+  lie in the future; all time checks tolerate ``CLIENT_ASSERTION_LEEWAY`` seconds of skew. A
+  non-finite ``exp``, ``nbf`` or ``iat`` (``Infinity``, ``-Infinity``, ``NaN``) is rejected.
 * ``aud`` must identify this server (see below).
 * ``jti`` is required and remembered until the assertion expires: a replayed assertion is
   rejected.

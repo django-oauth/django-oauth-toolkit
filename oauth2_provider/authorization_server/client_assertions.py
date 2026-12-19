@@ -487,6 +487,12 @@ def _check_times(claims):
     exp = claims["exp"]
     if not isinstance(exp, (int, float)):
         raise ClientAssertionError("client assertion 'exp' claim is not a number")
+    # jwcrypto 1.6.4 accepts `NaN` in `exp`, and `-Infinity` or `NaN` in `iat` and `nbf`, which
+    # 1.6.3 rejected.
+    for name in ("exp", "iat", "nbf"):
+        value = claims.get(name)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ClientAssertionError(f"client assertion '{name}' claim is not a finite number")
     if exp > now + max_lifetime + leeway:
         raise ClientAssertionError("client assertion expiration is unreasonably far in the future")
     iat = claims.get("iat")

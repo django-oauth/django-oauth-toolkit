@@ -365,12 +365,13 @@ def test_peek_assertion_type_error_rejected(mocker):
 @pytest.mark.parametrize("claim", ["exp", "iat", "nbf"])
 @pytest.mark.parametrize(
     "value",
-    [[1], {"a": 1}, float("inf"), float("-inf")],
-    ids=["list", "object", "infinity", "minus-infinity"],
+    [[1], {"a": 1}, float("inf"), float("-inf"), float("nan")],
+    ids=["list", "object", "infinity", "minus-infinity", "nan"],
 )
 def test_signed_assertion_with_non_numeric_time_claim_rejected(claim, value):
-    # jwcrypto < 1.6.2 raises TypeError or OverflowError on these; later versions reject them
-    # themselves. `test_verify_signature_jwcrypto_error_rejected` covers both versions.
+    # jwcrypto < 1.6.2 raises TypeError or OverflowError on these, and 1.6.3 rejects them itself.
+    # 1.6.4 lets `NaN` and, in `iat` and `nbf`, `-Infinity` through to `_check_times`.
+    # `test_verify_signature_jwcrypto_error_rejected` covers the errors on every version.
     assertion = build_assertion(RSA_KEY, default_claims(**{claim: value}), kid="unit-rsa")
     ok, _ = authenticate(assertion, pkj_app())
     assert ok is False
@@ -1791,6 +1792,19 @@ def test_check_times_rejects_non_numeric_claims():
         client_assertions._check_times({"exp": "tomorrow"})
     with pytest.raises(client_assertions.ClientAssertionError):
         client_assertions._check_times({"exp": now + 60, "iat": "yesterday"})
+
+
+@pytest.mark.parametrize("claim", ["exp", "iat", "nbf"])
+@pytest.mark.parametrize(
+    "value",
+    [float("inf"), float("-inf"), float("nan")],
+    ids=["infinity", "minus-infinity", "nan"],
+)
+def test_check_times_rejects_non_finite_time_claims(claim, value):
+    # The check does not rely on jwcrypto rejecting these: 1.6.4 lets some of them through.
+    message = f"^client assertion '{claim}' claim is not a finite number$"
+    with pytest.raises(client_assertions.ClientAssertionError, match=message):
+        client_assertions._check_times({"exp": time.time() + 60, **{claim: value}})
 
 
 def test_check_jti_replay_rejects_bad_jti_and_expired():
