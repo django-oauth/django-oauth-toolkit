@@ -422,6 +422,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* #2007 A JWT client assertion (RFC 7523) signed with the client's key whose `exp`, `iat` or `nbf`
+  claim is `Infinity`, `-Infinity` or `NaN` fails client authentication whatever the jwcrypto
+  version. jwcrypto 1.6.4 lets through `-Infinity` and `NaN` in `iat` and `nbf`, and `NaN` in
+  `exp`, which 1.6.3 rejected: with it, the first two were accepted and the last raised
+  `ValueError`.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming
