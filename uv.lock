@@ -434,6 +434,7 @@ wheels = [
 name = "django-oauth-toolkit"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "django" },
     { name = "jwcrypto" },
     { name = "oauthlib" },
@@ -476,6 +477,7 @@ test = [
 requires-dist = [
     { name = "coverage", marker = "extra == 'dev'" },
     { name = "coverage", marker = "extra == 'test'" },
+    { name = "cryptography", specifier = ">=3.4" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-ninja", marker = "extra == 'dev'" },
     { name = "django-ninja", marker = "extra == 'test'" },

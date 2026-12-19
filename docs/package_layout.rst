@@ -84,6 +84,7 @@ Package map
                                 metadata (RFC 8414), mixins (AuthorizationServerViewMixin)
         oidc/                   OpenID Connect Provider facet
           views.py, mixins.py (OIDC gating), urls.py,
+          keys.py (the RSA keys the E009 system check and the JWKS view accept),
           server.py (default OIDC_SERVER_CLASS: oauthlib server with signed UserInfo),
           client_metadata.py (OIDC client metadata shared by the dcr/cimd registration paths),
           request_objects.py (OpenID Connect Core section 6 request objects)

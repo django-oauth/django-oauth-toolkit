@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any
 from urllib.parse import urlparse
 
@@ -17,6 +18,7 @@ from oauthlib.common import add_params_to_uri
 from oauth2_provider.authorization_server import client_assertions
 from oauth2_provider.authorization_server.forms import ConfirmLogoutForm
 from oauth2_provider.authorization_server.oidc import request_objects
+from oauth2_provider.authorization_server.oidc.keys import inactive_rsa_keys, rsa_jwk_from_pem
 from oauth2_provider.authorization_server.oidc.mixins import OIDCLogoutOnlyMixin, OIDCOnlyMixin
 from oauth2_provider.authorization_server.oidc.server import userinfo_signing_available
 from oauth2_provider.authorization_server.views.metadata import (
@@ -36,7 +38,6 @@ from oauth2_provider.core.exceptions import (
     OIDCError,
 )
 from oauth2_provider.core.http import OAuth2ResponseRedirect
-from oauth2_provider.core.utils import jwk_from_pem
 from oauth2_provider.models import (
     AbstractGrant,
     AbstractIDToken,
@@ -48,6 +49,8 @@ from oauth2_provider.models import (
 from oauth2_provider.oauth2_validators import _get_key_for_unverified_token
 from oauth2_provider.settings import oauth2_settings
 
+
+log = logging.getLogger("oauth2_provider")
 
 Application = get_application_model()
 
@@ -157,23 +160,46 @@ class JwksInfoView(OIDCOnlyMixin, View):
 
     def get(self, request, *args, **kwargs):
         keys = []
+        # Publish the keys that can be used rather than fail the whole document, but do not
+        # let it be cached as the key set: a relying party would stop verifying ID Tokens
+        # signed with a missing key until it expires. The `oauth2_provider.E009` system
+        # check reports the same settings in the commands that run system checks.
+        complete = True
         if oauth2_settings.OIDC_RSA_PRIVATE_KEY:
-            for pem in [
-                oauth2_settings.OIDC_RSA_PRIVATE_KEY,
-                *oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE,
-            ]:
-                key = jwk_from_pem(pem)
+            # The active key signs ID Tokens; an inactive one is only published.
+            pems = [(oauth2_settings.OIDC_RSA_PRIVATE_KEY, True)]
+            try:
+                pems += [
+                    (pem, False) for pem in inactive_rsa_keys(oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE)
+                ]
+            except ValueError as exc:
+                log.error(
+                    "Leaving OIDC_RSA_PRIVATE_KEYS_INACTIVE out of the JWKS document, "
+                    "it must be a list of keys, %s",
+                    exc,
+                )
+                complete = False
+            for pem, private in pems:
+                try:
+                    key = rsa_jwk_from_pem(pem, private=private)
+                except ValueError as exc:
+                    log.error("Leaving a key out of the JWKS document, %s", exc)
+                    complete = False
+                    continue
                 data = {"alg": "RS256", "use": "sig", "kid": key.thumbprint()}
                 data.update(json.loads(key.export_public()))
                 keys.append(data)
         response = JsonResponse({"keys": keys})
         response["Access-Control-Allow-Origin"] = "*"
-        response["Cache-Control"] = (
-            "public, "
-            + f"max-age={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
-            + f"stale-while-revalidate={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
-            + f"stale-if-error={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}"
-        )
+        if complete:
+            response["Cache-Control"] = (
+                "public, "
+                + f"max-age={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
+                + f"stale-while-revalidate={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}, "
+                + f"stale-if-error={oauth2_settings.OIDC_JWKS_MAX_AGE_SECONDS}"
+            )
+        else:
+            response["Cache-Control"] = "no-store"
         return response
 
 
