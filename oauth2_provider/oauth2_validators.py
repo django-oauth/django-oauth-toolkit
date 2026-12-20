@@ -221,7 +221,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
     # see https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims
     oidc_userinfo_only_scopes = ("profile", "email", "address", "phone")
 
-    def _extract_basic_auth(self, request):
+    def _extract_basic_auth(self, request: OauthlibRequest) -> str | None:
         """
         Return authentication string if request contains basic auth credentials,
         otherwise return None
@@ -235,7 +235,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             return None
         auth_type, auth_string = split
 
-        if auth_type != "Basic":
+        if auth_type.lower() != "basic":
             return None
 
         return auth_string

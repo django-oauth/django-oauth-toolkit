@@ -154,6 +154,15 @@ class TestOAuth2Validator(TransactionTestCase):
         self.request.headers = {"HTTP_AUTHORIZATION": "Basic 123456 789"}
         self.assertEqual(self.validator._extract_basic_auth(self.request), "123456 789")
 
+    def test_extract_basic_auth_scheme_is_case_insensitive(self):
+        # RFC 7235 section 2.1: the authentication scheme is a case-insensitive token.
+        for scheme in ("basic", "BASIC", "bAsIc"):
+            with self.subTest(scheme=scheme):
+                self.request.headers = {"HTTP_AUTHORIZATION": scheme + " 123456"}
+                self.assertEqual(self.validator._extract_basic_auth(self.request), "123456")
+        self.request.headers = {"HTTP_AUTHORIZATION": "basicx 123456"}
+        self.assertIsNone(self.validator._extract_basic_auth(self.request))
+
     def test_authenticate_basic_auth_hashed_secret(self):
         self.request.encoding = "utf-8"
         self.request.headers = get_basic_auth_header("client_id", CLEARTEXT_SECRET)
