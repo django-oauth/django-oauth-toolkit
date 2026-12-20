@@ -76,6 +76,16 @@ class TestClientCredential(BaseTest):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_client_credential_basic_auth_scheme_is_case_insensitive(self):
+        token_request_data = {"grant_type": "client_credentials"}
+        auth_headers = get_basic_auth_header(self.application.client_id, CLEARTEXT_SECRET)
+        auth_headers["HTTP_AUTHORIZATION"] = auth_headers["HTTP_AUTHORIZATION"].replace("Basic ", "basic ", 1)
+
+        response = post_form(
+            self.client, reverse("oauth2_provider:token"), data=token_request_data, **auth_headers
+        )
+        self.assertEqual(response.status_code, 200)
+
     def test_client_credential_does_not_issue_refresh_token(self):
         token_request_data = {
             "grant_type": "client_credentials",
