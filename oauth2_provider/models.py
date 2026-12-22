@@ -12,7 +12,7 @@ from urllib.parse import urlparse, urlsplit
 
 from django.apps import apps
 from django.conf import settings
-from django.contrib.auth.hashers import identify_hasher, make_password
+from django.contrib.auth.hashers import check_password, identify_hasher, make_password
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import models, router, transaction
 from django.urls import reverse
@@ -774,6 +774,26 @@ class AbstractApplication(models.Model):
             )
 
         method = self.token_endpoint_auth_method
+        if (
+            self.client_type == AbstractApplication.CLIENT_CONFIDENTIAL
+            and method
+            in (
+                AbstractApplication.TOKEN_AUTH_METHOD_DEFAULT,
+                AbstractApplication.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
+                AbstractApplication.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST,
+            )
+            and self._client_secret_is_blank()
+        ):
+            # A confidential client authenticating with a secret must have
+            # one: an empty stored secret (or the hash of an empty secret,
+            # which is what an existing row holds after an operator clears
+            # the secret with hashing on) would otherwise be a credential
+            # anyone can present. private_key_jwt clients are exempt (they
+            # authenticate with their key) and client_secret_jwt is checked
+            # below.
+            field_errors["client_secret"].append(
+                ValidationError(_("A confidential client must have a client secret."))
+            )
         if method == AbstractApplication.TOKEN_AUTH_METHOD_NONE:
             if self.client_type == AbstractApplication.CLIENT_CONFIDENTIAL:
                 field_errors["token_endpoint_auth_method"].append(
@@ -909,6 +929,21 @@ class AbstractApplication(models.Model):
         :param request: The oauthlib.common.Request being processed.
         """
         return True
+
+    def _client_secret_is_blank(self):
+        """Return True if the stored client secret is empty or hashes empty.
+
+        Saving an empty secret with hashing on stores the hash of an empty
+        string, which is a non-empty value, so a plain truthiness check
+        would accept an existing row in that state.
+        """
+        if not self.client_secret:
+            return True
+        try:
+            identify_hasher(self.client_secret)
+        except ValueError:
+            return False
+        return check_password("", self.client_secret)
 
     @staticmethod
     def _client_secret_is_hashed(client_secret):

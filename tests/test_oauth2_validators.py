@@ -130,6 +130,32 @@ class TestOAuth2Validator(TransactionTestCase):
         self.blank_secret_request.client_secret = "wrong_client_secret"
         self.assertFalse(self.validator._authenticate_request_body(self.blank_secret_request))
 
+    def test_confidential_client_with_blank_secret_never_authenticates(self):
+        # A confidential client whose stored secret is blank (or the hash
+        # of a blank secret) must not authenticate for a caller who
+        # presents no secret: client_id alone is not a credential, and
+        # this path also gates the introspection endpoint.
+        for stored_secret, hash_secret in (("", False), ("", True)):
+            application = Application.objects.create(
+                client_id=f"blank_confidential_{hash_secret}",
+                client_secret=stored_secret,
+                hash_client_secret=hash_secret,
+                user=self.user,
+                client_type=Application.CLIENT_CONFIDENTIAL,
+                authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS,
+            )
+            request = mock.MagicMock(wraps=Request)
+            request.client = application
+            request.client_id = application.client_id
+            request.client_secret = ""
+            request.grant_type = "client_credentials"
+            self.assertFalse(self.validator._authenticate_request_body(request))
+
+            request.encoding = "utf-8"
+            request.headers = get_basic_auth_header(application.client_id, "")
+            self.assertFalse(self.validator._authenticate_basic_auth(request))
+            application.delete()
+
     def test_authenticate_request_body_unhashed_secret(self):
         self.application.client_secret = CLEARTEXT_SECRET
         self.application.hash_client_secret = False
