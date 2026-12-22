@@ -1744,6 +1744,29 @@ def test_application_clean_confidential_client_requires_a_secret():
             app.clean()
         assert "must have a client secret" in str(exc.value)
 
+    # An existing row can hold the hash of an empty secret (what saving an
+    # empty secret with hashing on stores); that is still no secret.
+    for method in (
+        Application.TOKEN_AUTH_METHOD_DEFAULT,
+        Application.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
+        Application.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST,
+    ):
+        app = _client_assertion_application(
+            client_secret=make_password(""),
+            hash_client_secret=True,
+            token_endpoint_auth_method=method,
+        )
+        with pytest.raises(ValidationError) as exc:
+            app.clean()
+        assert "must have a client secret" in str(exc.value)
+
+    # A hash of a real secret is a real secret and stays accepted.
+    app = _client_assertion_application(
+        client_secret=make_password(CLEARTEXT_SECRET),
+        hash_client_secret=True,
+    )
+    app.clean()
+
     app = _client_assertion_application(
         client_secret="",
         token_endpoint_auth_method=Application.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT,

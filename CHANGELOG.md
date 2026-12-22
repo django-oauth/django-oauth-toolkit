@@ -755,6 +755,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `client_secret` and `hash_client_secret`.
 
 ### Security
+* #2009 A confidential client whose stored `client_secret` is empty, or the hash of an empty
+  secret, no longer authenticates by presenting no secret. Before, anyone who knew such a
+  client's `client_id` could authenticate as it with HTTP Basic or body credentials, which also
+  opened the RFC 7662 introspection endpoint to token scanning. `Application.clean()` now also
+  refuses to store a confidential client that authenticates with a secret (unset,
+  `client_secret_basic` or `client_secret_post`) without one, including an existing row holding
+  the hash of an empty secret; `private_key_jwt` clients are unaffected. **Clients relying on a
+  blank secret will start failing to authenticate**: set a real secret on any such application
+  before upgrading, as model validation does not repair existing rows by itself.
 * #1451 The token introspection endpoint could be called by a caller that had not really
   authenticated, contrary to
   [RFC 7662 section 4](https://datatracker.ietf.org/doc/html/rfc7662#section-4), which requires the
