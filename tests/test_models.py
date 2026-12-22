@@ -1727,6 +1727,31 @@ def _public_jwks_json(**generate_kwargs):
     return f'{{"keys": [{key.export_public()}]}}'
 
 
+def test_application_clean_confidential_client_requires_a_secret():
+    # An empty secret would be a credential anyone can present, so a
+    # confidential client authenticating with a secret must have one.
+    # private_key_jwt clients authenticate with their key instead.
+    for method in (
+        Application.TOKEN_AUTH_METHOD_DEFAULT,
+        Application.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
+        Application.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST,
+    ):
+        app = _client_assertion_application(
+            client_secret="",
+            token_endpoint_auth_method=method,
+        )
+        with pytest.raises(ValidationError) as exc:
+            app.clean()
+        assert "must have a client secret" in str(exc.value)
+
+    app = _client_assertion_application(
+        client_secret="",
+        token_endpoint_auth_method=Application.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT,
+        client_jwks=_public_jwks_json(),
+    )
+    app.clean()
+
+
 def test_application_clean_client_jwks_mutually_exclusive_with_uri():
     app = _client_assertion_application(
         client_jwks=_public_jwks_json(),

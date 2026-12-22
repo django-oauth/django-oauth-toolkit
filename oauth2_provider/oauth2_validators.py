@@ -240,12 +240,22 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
 
         return auth_string
 
-    def _check_secret(self, provided_secret, stored_secret):
+    def _check_secret(self, provided_secret, stored_secret, *, confidential=False):
         """
         Checks whether the provided client secret is valid.
 
         Supports both hashed and unhashed secrets.
         """
+        # An empty secret is never a confidential client's credential.
+        # Without this, a confidential client whose stored secret is
+        # empty (or the hash of an empty secret) authenticates for
+        # anyone who knows its client_id and presents no secret at
+        # all, which would also open the introspection endpoint to
+        # token scanning. Fail closed for rows that already exist;
+        # clean() refuses to store new ones. A public client has no
+        # secret to protect and keeps its legacy blank-secret behavior.
+        if confidential and (not provided_secret or not stored_secret):
+            return False
         try:
             identify_hasher(stored_secret)
             return check_password(provided_secret, stored_secret)
@@ -312,7 +322,11 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             and request.grant_type == "urn:ietf:params:oauth:grant-type:device_code"
         ):
             return True
-        elif not self._check_secret(client_secret, request.client.client_secret):
+        elif not self._check_secret(
+            client_secret,
+            request.client.client_secret,
+            confidential=request.client.client_type == AbstractApplication.CLIENT_CONFIDENTIAL,
+        ):
             log.debug("Failed basic auth: wrong client secret for client_id %s", client_id)
             return False
         else:
@@ -351,7 +365,11 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             and request.grant_type == "urn:ietf:params:oauth:grant-type:device_code"
         ):
             return True
-        elif not self._check_secret(client_secret, request.client.client_secret):
+        elif not self._check_secret(
+            client_secret,
+            request.client.client_secret,
+            confidential=request.client.client_type == AbstractApplication.CLIENT_CONFIDENTIAL,
+        ):
             log.debug("Failed body auth: wrong client secret for client_id %s", client_id)
             return False
         else:

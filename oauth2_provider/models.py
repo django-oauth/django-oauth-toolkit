@@ -774,6 +774,24 @@ class AbstractApplication(models.Model):
             )
 
         method = self.token_endpoint_auth_method
+        if (
+            self.client_type == AbstractApplication.CLIENT_CONFIDENTIAL
+            and method
+            in (
+                AbstractApplication.TOKEN_AUTH_METHOD_DEFAULT,
+                AbstractApplication.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
+                AbstractApplication.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST,
+            )
+            and not self.client_secret
+        ):
+            # A confidential client authenticating with a secret must have
+            # one: an empty stored secret would otherwise be a credential
+            # anyone can present. private_key_jwt clients are exempt (they
+            # authenticate with their key) and client_secret_jwt is checked
+            # below.
+            field_errors["client_secret"].append(
+                ValidationError(_("A confidential client must have a client secret."))
+            )
         if method == AbstractApplication.TOKEN_AUTH_METHOD_NONE:
             if self.client_type == AbstractApplication.CLIENT_CONFIDENTIAL:
                 field_errors["token_endpoint_auth_method"].append(
