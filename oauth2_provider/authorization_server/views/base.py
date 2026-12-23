@@ -1517,7 +1517,17 @@ class TokenView(FormEncodedRequestMixin, AuthorizationServerViewMixin, View):
     def post(self, request: http.HttpRequest, *args, **kwargs) -> http.HttpResponse:
         params = request.POST
         if params.get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code":
-            return self.device_flow_token_response(request, params["device_code"])
+            device_code = params.get("device_code")
+            if not device_code:
+                # device_code is REQUIRED (RFC 8628 section 3.4), and a parameter sent
+                # without a value is treated as omitted (RFC 6749 section 3.2).
+                error = InvalidRequestError(description="Missing device_code parameter.")
+                return http.HttpResponse(
+                    content=error.json,
+                    status=error.status_code,
+                    content_type="application/json",
+                )
+            return self.device_flow_token_response(request, device_code)
         return self.authorization_flow_token_response(request)
 
 

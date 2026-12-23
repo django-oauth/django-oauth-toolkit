@@ -1606,6 +1606,32 @@ class TestTokenViewDeviceGrantPreCheck(DeviceFlowBaseTestCase):
         assert token_data["scope"] == ""
         assert AccessToken.objects.get(token=token_data["access_token"]).scope == ""
 
+    def test_missing_device_code_is_invalid_request(self):
+        """
+        device_code is required (RFC 8628 section 3.4), and an empty one counts as
+        missing (RFC 6749 section 3.2); either is answered with invalid_request.
+        """
+        self.create_grant()
+
+        for data in (
+            {"grant_type": "urn:ietf:params:oauth:grant-type:device_code"},
+            {"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": ""},
+        ):
+            with self.subTest(data=data):
+                response = self.client.post(
+                    "/o/token/",
+                    data=urlencode({"client_id": self.application.client_id, **data}),
+                    content_type="application/x-www-form-urlencoded",
+                )
+
+                assert response.status_code == 400
+                assert response["content-type"] == "application/json"
+                assert response.json() == {
+                    "error": "invalid_request",
+                    "error_description": "Missing device_code parameter.",
+                }
+        assert not AccessToken.objects.exists()
+
     def test_unknown_device_code_is_device_not_found(self):
         self.create_grant()
 
@@ -2154,6 +2180,32 @@ class TestDeviceFlowTokenEndpointWithOauthlibDeviceCodeValidation(DeviceFlowBase
         token_data = response.json()
         assert token_data["scope"] == ""
         assert AccessToken.objects.get(token=token_data["access_token"]).scope == ""
+
+    def test_missing_device_code_is_invalid_request(self):
+        """
+        device_code is required (RFC 8628 section 3.4), and an empty one counts as
+        missing (RFC 6749 section 3.2); either is answered with invalid_request.
+        """
+        self.create_grant()
+
+        for data in (
+            {"grant_type": "urn:ietf:params:oauth:grant-type:device_code"},
+            {"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": ""},
+        ):
+            with self.subTest(data=data):
+                response = self.client.post(
+                    "/o/token/",
+                    data=urlencode({"client_id": self.application.client_id, **data}),
+                    content_type="application/x-www-form-urlencoded",
+                )
+
+                assert response.status_code == 400
+                assert response["content-type"] == "application/json"
+                assert response.json() == {
+                    "error": "invalid_request",
+                    "error_description": "Missing device_code parameter.",
+                }
+        assert not AccessToken.objects.exists()
 
     def test_unknown_device_code_is_invalid_grant(self):
         self.create_grant()
