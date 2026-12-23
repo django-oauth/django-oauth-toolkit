@@ -178,6 +178,7 @@ DEFAULTS = {
     "COMPLIANT_BCP_RFC9700_PKCE_REQUIRED": False,
     # Dynamic Client Registration (RFC 7591/7592)
     "DCR_ENABLED": False,
+    "DCR_MANAGEMENT_ENABLED": True,
     "DCR_REGISTRATION_PERMISSION_CLASSES": (
         "oauth2_provider.authorization_server.dcr.IsAuthenticatedDCRPermission",
     ),

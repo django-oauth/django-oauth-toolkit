@@ -298,6 +298,18 @@ sensible defaults.
 
     Default: ``False``
 
+``DCR_MANAGEMENT_ENABLED``
+    Set to ``False`` to disable the RFC 7592 client configuration endpoints
+    (``GET``/``PUT``/``DELETE /register/{client_id}/``) while keeping RFC 7591
+    registration (``POST /register/``) active.  When ``False``, registration
+    responses omit ``registration_access_token`` and
+    ``registration_client_uri``, no registration ``AccessToken`` is created,
+    and management endpoints return ``404``.  ``DCR_REGISTRATION_SCOPE``,
+    ``DCR_REGISTRATION_TOKEN_EXPIRE_SECONDS``, and
+    ``DCR_ROTATE_REGISTRATION_TOKEN_ON_UPDATE`` have no effect while disabled.
+
+    Default: ``True``
+
 ``DCR_REGISTRATION_PERMISSION_CLASSES``
     A tuple of importable class paths whose instances are instantiated and called as
     ``instance.has_permission(request) -> bool``.  All classes must pass (AND logic).
