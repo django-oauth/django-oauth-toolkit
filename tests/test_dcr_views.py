@@ -85,6 +85,30 @@ class TestDynamicClientRegistration(TestCase):
         app = Application.objects.get(client_id=body["client_id"])
         assert app.registration_source == Application.RegistrationSource.DCR
 
+    def test_register_with_management_disabled(self):
+        """When DCR_MANAGEMENT_ENABLED is False, RFC 7591 works without issuing a token or URI."""
+        self.oauth2_settings.DCR_MANAGEMENT_ENABLED = False
+        self.client.force_login(self.user)
+        data = {
+            "redirect_uris": ["https://example.com/cb"],
+            "grant_types": ["authorization_code"],
+        }
+        response = _post_register(self.client, data)
+        assert response.status_code == 201
+        body = response.json()
+        assert "client_id" in body
+        assert "registration_access_token" not in body
+        assert "registration_client_uri" not in body
+        assert AccessToken.objects.filter(application__client_id=body["client_id"]).count() == 0
+
+        mgmt_url = _management_url(body["client_id"])
+        assert self.client.get(mgmt_url).status_code == 404
+        assert (
+            self.client.put(mgmt_url, data=json.dumps(data), content_type="application/json").status_code
+            == 404
+        )
+        assert self.client.delete(mgmt_url).status_code == 404
+
     def test_registered_client_can_introspect(self):
         """#1451: a DCR client keeps the can_introspect default, so a confidential one
         can introspect with its own credentials. The capability is not client

@@ -593,7 +593,7 @@ def _issue_registration_token(application: AbstractApplication, user: AbstractBa
 
 
 def _application_to_response(
-    application: AbstractApplication, registration_access_token: str, request: HttpRequest
+    application: AbstractApplication, registration_access_token: str | None, request: HttpRequest
 ) -> dict[str, Any]:
     """Build the RFC 7591 response dict for *application*.
 
@@ -620,11 +620,12 @@ def _application_to_response(
         # omitted response_types means "code" (RFC 7591 section 2).
         "response_types": _served_response_types(application.authorization_grant_type),
         "token_endpoint_auth_method": auth_method,
-        "registration_access_token": registration_access_token,
-        "registration_client_uri": request.build_absolute_uri(
-            reverse("oauth2_provider:dcr-register-management", kwargs={"client_id": application.client_id})
-        ),
     }
+    if registration_access_token is not None:
+        data["registration_access_token"] = registration_access_token
+        data["registration_client_uri"] = request.build_absolute_uri(
+            reverse("oauth2_provider:dcr-register-management", kwargs={"client_id": application.client_id})
+        )
     if application.name:
         data["client_name"] = application.name
     for name in DISPLAY_URI_FIELDS:
@@ -772,7 +773,11 @@ class DynamicClientRegistrationView(View):
 
         with transaction.atomic():
             application.save()
-            raw_registration_token = _issue_registration_token(application, user)
+            raw_registration_token = (
+                _issue_registration_token(application, user)
+                if oauth2_settings.DCR_MANAGEMENT_ENABLED
+                else None
+            )
 
         response_data = _application_to_response(application, raw_registration_token, request)
         if raw_secret:
@@ -810,7 +815,7 @@ class DynamicClientRegistrationManagementView(View):
     """
 
     def dispatch(self, request, *args, **kwargs):
-        if not oauth2_settings.DCR_ENABLED:
+        if not oauth2_settings.DCR_ENABLED or not oauth2_settings.DCR_MANAGEMENT_ENABLED:
             return JsonResponse({"error": "not_found"}, status=404)
         return super().dispatch(request, *args, **kwargs)
 
