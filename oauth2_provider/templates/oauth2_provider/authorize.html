@@ -45,6 +45,15 @@
                     </ul>
                 {% endif %}
 
+                {% if requested_resources %}
+                    <p>{% trans "Application requests access to the following resources" %}</p>
+                    <ul>
+                        {% for resource in requested_resources %}
+                            <li>{{ resource }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+
                 {{ form.errors }}
                 {{ form.non_field_errors }}
 

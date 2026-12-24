@@ -893,8 +893,10 @@ class AuthorizationView(BaseAuthorizationView, FormView):
                 # claims are always presented to the End-User. A prompt=none request
                 # that only reaches this scan because asking is forbidden (force)
                 # must have its RFC 8707 resources covered too; auto keeps its
-                # scopes-only scan, which ADR 0001 changes behind a setting.
-                resources_checked = require_approval != "auto"
+                # scopes-only scan unless AUTO_APPROVAL_CHECK_RESOURCES is enabled.
+                resources_checked = (
+                    require_approval != "auto" or oauth2_settings.AUTO_APPROVAL_CHECK_RESOURCES
+                )
                 for token in tokens:
                     if (
                         token.allow_scopes(scopes)
@@ -932,6 +934,7 @@ class AuthorizationView(BaseAuthorizationView, FormView):
         kwargs["requested_claims"] = (
             self._releasable_claim_names(application, scopes, credentials) if requested_claims else []
         )
+        kwargs["requested_resources"] = list(credentials.get("resource") or [])
         return self.render_to_response(self.get_context_data(**kwargs))
 
     @staticmethod
