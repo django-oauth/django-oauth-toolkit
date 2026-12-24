@@ -371,6 +371,14 @@ REQUEST_APPROVAL_PROMPT
 Can be ``'force'`` or ``'auto'``.
 The strategy used to display the authorization form. Refer to :ref:`skip-auth-form`.
 
+AUTO_APPROVAL_CHECK_RESOURCES
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Default: ``False``
+
+When ``True``, ``approval_prompt=auto`` (and ``REQUEST_APPROVAL_PROMPT = 'auto'``) only skips
+the consent screen if an unexpired access token also covers the requested RFC 8707 ``resource``
+indicators. A request without ``resource`` is covered only by a token without ``resource``.
+
 ALLOWED_REDIRECT_URI_SCHEMES
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Default: ``["http", "https"]``

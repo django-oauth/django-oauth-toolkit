@@ -356,6 +356,77 @@ class TestAuthorizationCodeView(BaseTest):
         response = self.client.get(reverse("oauth2_provider:authorize"), data=query_data)
         self.assertEqual(response.status_code, 302)
 
+    def test_pre_auth_approval_prompt_auto_checks_resources_when_enabled(self):
+        resource_a = "https://api-a.example.com"
+        resource_b = "https://api-b.example.com"
+        self.oauth2_settings.REQUEST_APPROVAL_PROMPT = "auto"
+        self.oauth2_settings.AUTO_APPROVAL_CHECK_RESOURCES = True
+
+        token_a = AccessToken.objects.create(
+            user=self.test_user,
+            token="1234567890",
+            application=self.application,
+            expires=timezone.now() + datetime.timedelta(days=1),
+            scope="read write",
+            resource=[resource_a],
+        )
+        self.client.login(username="test_user", password="123456")
+        base_query = {
+            "client_id": self.application.client_id,
+            "response_type": "code",
+            "state": "random_state_string",
+            "scope": "read write",
+            "redirect_uri": "http://example.org",
+        }
+        url = reverse("oauth2_provider:authorize")
+
+        # Same resource auto-approves
+        resp_same = self.client.get(url, data={**base_query, "resource": resource_a})
+        self.assertEqual(resp_same.status_code, 302)
+        self.assertIn("code=", resp_same["Location"])
+
+        # Different resource requires consent and renders requested resources
+        resp_diff = self.client.get(url, data={**base_query, "resource": resource_b})
+        self.assertEqual(resp_diff.status_code, 200)
+        self.assertEqual(resp_diff.context["requested_resources"], [resource_b])
+        self.assertContains(resp_diff, resource_b)
+
+        # Resource-less request is not covered by resource-restricted token
+        resp_none = self.client.get(url, data=base_query)
+        self.assertEqual(resp_none.status_code, 200)
+
+        # Resource-less token covers only resource-less requests
+        token_a.resource = []
+        token_a.save()
+        resp_none_ok = self.client.get(url, data=base_query)
+        self.assertEqual(resp_none_ok.status_code, 302)
+        resp_with_res = self.client.get(url, data={**base_query, "resource": resource_a})
+        self.assertEqual(resp_with_res.status_code, 200)
+
+    def test_pre_auth_approval_prompt_auto_ignores_resources_by_default(self):
+        self.assertFalse(self.oauth2_settings.AUTO_APPROVAL_CHECK_RESOURCES)
+        self.oauth2_settings.REQUEST_APPROVAL_PROMPT = "auto"
+
+        AccessToken.objects.create(
+            user=self.test_user,
+            token="1234567890",
+            application=self.application,
+            expires=timezone.now() + datetime.timedelta(days=1),
+            scope="read write",
+            resource=["https://api-a.example.com"],
+        )
+        self.client.login(username="test_user", password="123456")
+        query_data = {
+            "client_id": self.application.client_id,
+            "response_type": "code",
+            "state": "random_state_string",
+            "scope": "read write",
+            "redirect_uri": "http://example.org",
+            "resource": "https://api-b.example.com",
+        }
+        response = self.client.get(reverse("oauth2_provider:authorize"), data=query_data)
+        self.assertEqual(response.status_code, 302)
+
     def test_pre_auth_default_redirect(self):
         """
         Test for default redirect uri if omitted from query string with response_type: code
