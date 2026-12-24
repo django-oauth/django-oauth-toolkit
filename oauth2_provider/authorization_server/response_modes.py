@@ -55,9 +55,14 @@ def add_params_to_authorization_redirect(
 
     The parameters go in the fragment or the query according to
     :func:`authorization_response_uses_fragment`. A registered redirect URI has no
-    fragment (RFC 6749 §3.1.2), so the fragment is the parameters alone.
+    fragment (RFC 6749 §3.1.2), so the fragment is the parameters alone. A
+    redirect URI that already ends in the separator (``?``, ``&`` or ``#``)
+    does not get a second, empty parameter in front of the response.
     """
     if authorization_response_uses_fragment(response_type, response_mode):
-        return f"{redirect_uri}#{params}"
-    separator = "&" if "?" in redirect_uri else "?"
+        return f"{redirect_uri}{params}" if redirect_uri.endswith("#") else f"{redirect_uri}#{params}"
+    if redirect_uri.endswith(("?", "&")):
+        separator = ""
+    else:
+        separator = "&" if "?" in redirect_uri else "?"
     return redirect_uri + separator + params

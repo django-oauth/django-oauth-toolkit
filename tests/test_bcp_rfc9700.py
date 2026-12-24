@@ -458,6 +458,19 @@ def test_add_iss_to_redirect_fragment():
     assert "?" not in result  # added to the fragment, not the query
 
 
+def test_add_iss_to_redirect_preserves_existing_parameters_verbatim():
+    # Only the iss parameter is touched: a valueless parameter, a
+    # percent-encoded value and a ";" inside a value survive as sent,
+    # instead of being decoded and re-encoded into a different string.
+    result = add_iss_to_redirect("https://c.example/cb?flag&state=a%2Fb;c=d&iss=evil", "https://as.example")
+    assert result == "https://c.example/cb?flag&state=a%2Fb;c=d&iss=https%3A%2F%2Fas.example"
+
+
+def test_add_iss_to_redirect_drops_encoded_iss_key():
+    result = add_iss_to_redirect("https://c.example/cb?%69ss=evil&code=abc", "https://as.example")
+    assert result == "https://c.example/cb?code=abc&iss=https%3A%2F%2Fas.example"
+
+
 @pytest.mark.usefixtures("oauth2_settings")
 class TestMetadataGating(TestCase):
     def _metadata(self):
