@@ -7,6 +7,7 @@ from django.core import checks
 from django.core.exceptions import ImproperlyConfigured
 from django.db import router
 
+from oauth2_provider.authorization_server.oidc.keys import inactive_rsa_keys, rsa_jwk_from_pem
 from oauth2_provider.authorization_server.response_types import canonical_response_type
 from oauth2_provider.core.backends_oauthlib import JSONOAuthLibCore
 from oauth2_provider.settings import coerce_expires_in, oauth2_settings
@@ -566,3 +567,55 @@ def validate_userinfo_jwt_expiry_configuration(
             )
         ]
     return []
+
+
+@checks.register(checks.Tags.security)
+def validate_oidc_rsa_private_keys(
+    app_configs: Sequence[AppConfig] | None, **kwargs: Any
+) -> list[checks.CheckMessage]:
+    """
+    Report an ``OIDC_RSA_PRIVATE_KEY`` that is not a usable RSA private key, or an entry
+    of ``OIDC_RSA_PRIVATE_KEYS_INACTIVE`` that is not a usable RSA key.
+
+    The keys are only loaded when they are needed, so without this check a bad value
+    surfaces at runtime: every RS256 ID Token fails to be issued or verified, and the
+    JWKS document is published without the key. The inactive keys are only published next
+    to an active one, so they are only checked when ``OIDC_RSA_PRIVATE_KEY`` is set.
+    """
+    if not oauth2_settings.OIDC_ENABLED or not oauth2_settings.OIDC_RSA_PRIVATE_KEY:
+        return []
+
+    def error(setting: str, reason: object, *, private: bool) -> checks.Error:
+        kind = "RSA private key" if private else "RSA key"
+        return checks.Error(
+            f"OAUTH2_PROVIDER{setting} is not a usable {kind}: {reason}.",
+            hint=(
+                "Set it to an unencrypted RSA private key in PEM format, such as the output "
+                "of `openssl genrsa -out oidc.key 4096`"
+                + ("." if private else ", or to the public half of a retired one.")
+            ),
+            id="oauth2_provider.E009",
+        )
+
+    candidates = [("['OIDC_RSA_PRIVATE_KEY']", oauth2_settings.OIDC_RSA_PRIVATE_KEY, True)]
+    messages = []
+    try:
+        inactive = inactive_rsa_keys(oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE)
+    except ValueError as exc:
+        messages.append(
+            checks.Error(
+                f"OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEYS_INACTIVE'] must be a list of keys, {exc}.",
+                hint='Put the keys in a list, even a single one: ["-----BEGIN PRIVATE KEY-----..."].',
+                id="oauth2_provider.E009",
+            )
+        )
+    else:
+        candidates.extend(
+            (f"['OIDC_RSA_PRIVATE_KEYS_INACTIVE'][{index}]", pem, False) for index, pem in enumerate(inactive)
+        )
+    for setting, pem, private in candidates:
+        try:
+            rsa_jwk_from_pem(pem, private=private)
+        except ValueError as exc:
+            messages.append(error(setting, exc, private=private))
+    return messages
