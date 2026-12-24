@@ -3,7 +3,7 @@ from collections import UserString, deque
 
 import pytest
 from django.urls import reverse
-from django.utils.functional import lazystr
+from django.utils.functional import lazy, lazystr
 
 from . import presets
 from .common_testing import OAuth2ProviderTestCase as TestCase
@@ -110,6 +110,17 @@ class TestJwksInfoViewKeys(TestCase):
                 with self.assertNoLogs("oauth2_provider", level="ERROR"):
                     keys = self.get_keys()
                 self.assertEqual([key["kid"] for key in keys], [ACTIVE_KID, INACTIVE_KID])
+
+    def test_lazy_collection_of_inactive_keys(self):
+        # Only a lazy string is a single key; a lazy list or tuple is read like a plain one.
+        pem = self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE[0]
+        for collection in (list, tuple):
+            for keys, expected in (([pem], [ACTIVE_KID, INACTIVE_KID]), ([], [ACTIVE_KID])):
+                with self.subTest(collection=collection.__name__, keys=len(keys)):
+                    value = lazy(lambda: collection(keys), collection)()
+                    self.oauth2_settings.OIDC_RSA_PRIVATE_KEYS_INACTIVE = value
+                    for _request in range(2):
+                        self.assertEqual([key["kid"] for key in self.get().json()["keys"]], expected)
 
     def test_no_inactive_keys(self):
         # None, and a value that holds no key (empty or only whitespace, in any of the types

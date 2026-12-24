@@ -59,7 +59,7 @@ def inactive_rsa_keys(value: object) -> list:
     """
     if value is None:
         return []
-    if isinstance(value, _TEXT_OR_BINARY):
+    if isinstance(value, _TEXT_OR_BINARY) or _is_lazy_text(value):
         if not _as_text_or_bytes(value).strip():
             return []
         raise ValueError(f"not {_type_name(value)}")
@@ -71,8 +71,13 @@ def inactive_rsa_keys(value: object) -> list:
         raise ValueError(f"not {_type_name(value)}") from None
 
 
-# One string or one run of bytes. Promise is a Django lazy string, such as `lazystr()`.
-_TEXT_OR_BINARY = (str, bytes, bytearray, memoryview, array, UserString, Promise)
+# One string or one run of bytes.
+_TEXT_OR_BINARY = (str, bytes, bytearray, memoryview, array, UserString)
+
+
+def _is_lazy_text(value: object) -> bool:
+    # A Promise is any Django lazy object. `lazystr()` gives a string, `lazy(load, list)()` a list.
+    return isinstance(value, Promise) and hasattr(value, "strip")
 
 
 def _as_text_or_bytes(value: object) -> str | bytes:
@@ -85,4 +90,4 @@ def _as_text_or_bytes(value: object) -> str | bytes:
 
 def _type_name(value: object) -> str:
     # A lazy string's class is Django's internal `__proxy__`, which tells an operator nothing.
-    return "lazy string" if isinstance(value, Promise) else type(value).__name__
+    return "lazy string" if _is_lazy_text(value) else type(value).__name__
