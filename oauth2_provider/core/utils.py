@@ -1,7 +1,7 @@
 import functools
 import secrets
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import unquote_plus, urlencode, urlparse, urlunparse
 
 from django.conf import settings
 from jwcrypto import jwk
@@ -127,6 +127,18 @@ def user_code_generator(user_code_length: int = 8) -> str:
     return "".join(user_code)
 
 
+def _drop_iss_parameter(component: str) -> str:
+    """Return a query/fragment component without any ``iss`` parameter.
+
+    The remaining parameters are kept byte for byte: decoding and
+    re-encoding them would rewrite a valueless parameter (``flag`` becomes
+    ``flag=``), a percent-encoded value, or a ``;`` inside a value, none of
+    which is this function's business. The key comparison decodes, so an
+    encoded spelling (``%69ss``) is dropped too.
+    """
+    return "&".join(pair for pair in component.split("&") if unquote_plus(pair.partition("=")[0]) != "iss")
+
+
 def add_iss_to_redirect(uri: str, issuer: str) -> str:
     """
     Append the RFC 9207 ``iss`` parameter to an authorization-response redirect URI.
@@ -138,14 +150,15 @@ def add_iss_to_redirect(uri: str, issuer: str) -> str:
     # RFC 9207 requires a single, unambiguous issuer, so drop any pre-existing `iss`
     # from BOTH the query and the fragment (e.g. one carried in the registered redirect
     # URI) before adding the server's value to whichever component carries the response.
-    query = [(k, v) for k, v in parse_qsl(parts[4], keep_blank_values=True) if k != "iss"]
-    fragment = [(k, v) for k, v in parse_qsl(parts[5], keep_blank_values=True) if k != "iss"]
+    query = _drop_iss_parameter(parts[4])
+    fragment = _drop_iss_parameter(parts[5])
+    iss = urlencode([("iss", issuer)])
     if parts[5]:  # fragment present -> implicit/hybrid front-channel response
-        fragment.append(("iss", issuer))
+        fragment = fragment + iss if not fragment or fragment.endswith("&") else f"{fragment}&{iss}"
     else:
-        query.append(("iss", issuer))
-    parts[4] = urlencode(query)
-    parts[5] = urlencode(fragment)
+        query = query + iss if not query or query.endswith("&") else f"{query}&{iss}"
+    parts[4] = query
+    parts[5] = fragment
     return urlunparse(parts)
 
 

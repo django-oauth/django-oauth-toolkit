@@ -36,6 +36,9 @@ def test_authorization_response_uses_fragment(response_type, response_mode, expe
         ("https://rp.example/cb", "code", "fragment", "https://rp.example/cb#error=x"),
         ("https://rp.example/cb", "id_token", None, "https://rp.example/cb#error=x"),
         ("https://rp.example/cb?foo=bar", "code token", None, "https://rp.example/cb?foo=bar#error=x"),
+        ("https://rp.example/cb?", "code", None, "https://rp.example/cb?error=x"),
+        ("https://rp.example/cb?foo=bar&", "code", None, "https://rp.example/cb?foo=bar&error=x"),
+        ("https://rp.example/cb#", "code", "fragment", "https://rp.example/cb#error=x"),
     ],
 )
 def test_add_params_to_authorization_redirect(redirect_uri, response_type, response_mode, expected):
