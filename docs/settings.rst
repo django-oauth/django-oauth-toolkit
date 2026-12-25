@@ -1203,6 +1203,22 @@ The number of seconds an authorization token received from the introspection end
 If the expire time of the received token is less than ``RESOURCE_SERVER_TOKEN_CACHING_SECONDS`` the expire time
 will be used.
 
+This decides when a token has to be introspected again. The token is kept in the ``AccessToken`` table,
+which is still queried on every request; to avoid that query too, see
+``RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS``.
+
+RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Default: ``0`` (disabled)
+
+The number of seconds the access token presented with a request, together with its application and its
+user, is kept in the default Django cache. While it is there, requests with the same token do not query
+the database for it. An entry never outlives the token's own expiry. ``0`` or ``None`` disables the cache.
+
+Prefer a short lifetime, such as ``60``: it bounds how long a request can be served from outdated data.
+Use a cache backend shared by all your processes, so that revoking a token takes effect in all of them.
+Read :ref:`access-token-lookup-cache` before enabling it.
+
 RESOURCE_SERVER_TOKEN_RESOURCE_VALIDATOR
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Default: ``"oauth2_provider.resource_server.validators.validate_resource_as_url_prefix"``

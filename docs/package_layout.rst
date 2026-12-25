@@ -90,6 +90,7 @@ Package map
       resource_server/          resource server side
         www_authenticate, backends, decorators, middleware,
         validators.py (ResourceServerValidatorMixin + RFC 8707 helpers),
+        token_cache.py (access token lookup, optionally through Django's cache),
         mixins.py (protected-resource mixins), urls.py
         views/                  generic (protected-resource views), metadata (RFC 9728)
       client/                   client side — talking *to* an authorization

@@ -290,6 +290,82 @@ All three settings must be set together. ``RESOURCE_SERVER_AUTH_TOKEN`` and
 :doc:`settings` for the optional ``RESOURCE_SERVER_INTROSPECTION_JWT_ALG``, ``_LIFETIME`` and
 ``_KID`` settings.
 
+.. _access-token-lookup-cache:
+
+Caching access token lookups
+----------------------------
+Every request with a bearer token looks the token up in the database, whether it was issued by this
+server or learned through introspection. A client that makes many requests with one token causes as
+many identical queries. To avoid them, keep the result in
+`Django's cache <https://docs.djangoproject.com/en/stable/topics/cache/>`_ for a short time:
+
+.. code-block:: python
+
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': 'redis://127.0.0.1:6379',
+        }
+    }
+
+    OAUTH2_PROVIDER = {
+        ...
+        'RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS': 60,
+        ...
+    }
+
+It is off by default. It applies wherever a bearer token protects a resource: the views, mixins and
+decorators, ``OAuth2Backend``, both middlewares, Django REST Framework, Django Ninja and the UserInfo
+endpoint. Only the lookup is cached: expiry, scopes, audience and ``Application.is_usable()`` are
+still checked on every request. Tokens that are unknown or expired are not cached. The revocation
+endpoint, the introspection endpoint for the token it is asked about, and the client configuration
+endpoint of Dynamic Client Registration always use the database.
+
+What is stored
+~~~~~~~~~~~~~~
+An entry holds the columns of the access token, its application and its user, under a key derived from
+the SHA-256 checksum of the token and the project's ``SECRET_KEY``. The token itself, the application's
+``client_secret`` and the user's ``password`` are left out, whatever
+``COMPLIANT_BCP_RFC9700_TOKEN_STORAGE`` is set to; code that reads one of them, such as
+``request.auth.token``, causes a query. All other columns are included, also those of your own user and
+swapped models, so protect the cache as you protect the database. A model field that encrypts its column
+is stored decrypted.
+
+The cache backend has to pickle its values, as all of Django's do. With a JSON serializer entries cannot be
+used: each lookup logs an error and goes to the database.
+
+Projects with different ``SECRET_KEY`` settings can share a cache, for example an authorization server and
+its resource servers. If one project switches between databases or schemas, for example one per tenant,
+an entry of one tenant would be served to another: give each its own keys with the cache's ``KEY_FUNCTION``,
+or leave this setting off.
+
+When a change takes effect
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+Saving or deleting an ``AccessToken`` drops its entry. That covers revoking a token, refreshing it (with
+or without rotation), logging out through RP-Initiated Logout, ``cleartokens``, and deleting its user or
+application. The following can go unnoticed until the entry expires, that is for up to
+``RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS``:
+
+* **Changes to the user or the application.** ``request.user`` and the token's application are as they
+  were when the entry was written. Deactivating a user, changing permission flags, turning
+  ``can_introspect`` off, or changing a field that your ``Application.is_usable()`` reads is therefore
+  delayed. To cut off access at once, revoke the tokens. Call ``request.user.refresh_from_db()`` before
+  you modify and save the user or show data that was just edited: saving an outdated instance writes
+  its old values back.
+* **Changes that send no signals** for the access token model: ``QuerySet.update()``, ``bulk_update()``,
+  ``bulk_create()`` that updates conflicting rows, raw SQL, saving or deleting tokens through a proxy of
+  the model, and saving them through a multi-table parent or child of it.
+* **Changes that are rolled back.** A token looked up in the transaction that changed or created it may be
+  cached as it was there.
+* **Changes made where the cache is not shared.** ``LocMemCache``, Django's default backend, is private
+  to each process, so a revoked token keeps working in every *other* process. The same goes for a
+  project that uses the same database with another cache, key prefix or ``SECRET_KEY``, or without this
+  setting.
+* **Slow readers.** A changed token is not cached again for ten seconds. A request that read it before the
+  change and stalls for longer, or a database replica that lags further behind, can put the old one back.
+* **A cache that could not be reached** when the token changed. The change itself succeeds and the
+  failure is logged. While the cache is down, tokens are looked up in the database.
+
 
 Token Audience Binding (RFC 8707)
 ==================================
@@ -408,4 +484,6 @@ at token issuance, and the resource server checks it in ``validate_bearer_token(
 whose application returns ``is_usable() == False`` is therefore rejected with an
 ``invalid_token`` error even if the token itself is otherwise valid and unexpired. If you
 override ``is_usable()``, keep in mind that returning ``False`` immediately stops the
-application's existing access tokens from authenticating, not just new issuance.
+application's existing access tokens from authenticating, not just new issuance. With
+``RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS`` set, ``is_usable()`` is still called on every request,
+but on an application that may be that many seconds old (see :ref:`access-token-lookup-cache`).

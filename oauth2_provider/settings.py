@@ -315,6 +315,10 @@ DEFAULTS = {
     "RESOURCE_SERVER_INTROSPECTION_CREDENTIALS": None,
     "RESOURCE_SERVER_INTROSPECTION_TIMEOUT_SECONDS": 5,
     "RESOURCE_SERVER_TOKEN_CACHING_SECONDS": 36000,
+    # How long a bearer token lookup is kept in Django's cache, so that repeated requests
+    # with the same token do not query the database. 0 or None disables it.
+    # See oauth2_provider.resource_server.token_cache.
+    "RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS": 0,
     # RFC 7523 private_key_jwt authentication to the remote introspection
     # endpoint. All of CLIENT_ID, PRIVATE_KEY and AUDIENCE must be set;
     # RESOURCE_SERVER_AUTH_TOKEN and RESOURCE_SERVER_INTROSPECTION_CREDENTIALS

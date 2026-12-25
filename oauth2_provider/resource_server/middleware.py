@@ -1,11 +1,10 @@
-import hashlib
 import logging
 
 from django.contrib.auth import authenticate
 from django.utils.cache import patch_vary_headers
 
 from oauth2_provider.core.utils import parse_bearer_token
-from oauth2_provider.models import get_access_token_model
+from oauth2_provider.resource_server.token_cache import load_access_token
 
 
 log = logging.getLogger(__name__)
@@ -54,12 +53,10 @@ class OAuth2ExtraTokenMiddleware:
     def __call__(self, request):
         tokenstring = parse_bearer_token(request.META.get("HTTP_AUTHORIZATION", ""))
         if tokenstring:
-            AccessToken = get_access_token_model()
-            try:
-                token_checksum = hashlib.sha256(tokenstring.encode("utf-8")).hexdigest()
-                token = AccessToken.objects.get(token_checksum=token_checksum)
+            token = load_access_token(tokenstring)
+            if token is not None:
                 request.access_token = token
-            except AccessToken.DoesNotExist:
+            else:
                 log.debug("Bearer token not found in the database")
         response = self.get_response(request)
         return response
