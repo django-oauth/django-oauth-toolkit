@@ -11,3 +11,6 @@ class DOTConfig(AppConfig):
 
         # Import checks to ensure they run.
         from .core import checks  # noqa: F401
+
+        # Connect the receivers that drop changed access tokens from the cache.
+        from .resource_server import token_cache  # noqa: F401

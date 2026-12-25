@@ -37,6 +37,7 @@ from oauth2_provider.client.client_assertions import make_client_assertion
 from oauth2_provider.core.rfc7523 import JWT_BEARER_CLIENT_ASSERTION_TYPE
 from oauth2_provider.core.utils import get_timezone
 from oauth2_provider.models import get_access_token_model
+from oauth2_provider.resource_server.token_cache import load_access_token
 from oauth2_provider.settings import oauth2_settings
 
 
@@ -405,9 +406,4 @@ class ResourceServerValidatorMixin:
             return False
 
     def _load_access_token(self, token):
-        token_checksum = hashlib.sha256(token.encode("utf-8")).hexdigest()
-        return (
-            AccessToken.objects.select_related("application", "user")
-            .filter(token_checksum=token_checksum)
-            .first()
-        )
+        return load_access_token(token)

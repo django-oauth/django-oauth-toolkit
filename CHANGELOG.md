@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 ### Added
+* #1627 New `RESOURCE_SERVER_TOKEN_LOOKUP_CACHE_SECONDS` setting (default `0`, off) that keeps the
+  access token looked up for a bearer request, with its application and user, in Django's cache, so
+  repeated API calls with the same token stop costing a database query each. Expiry, scopes, audience
+  and `Application.is_usable()` are still checked on every request. Entries are keyed by the token's
+  checksum, contain neither the token nor the client secret nor the user's password, and are dropped
+  when the token is revoked, refreshed, changed or deleted. Changes to the user or the application
+  can take up to the configured time to be seen, and a cache backend shared by all processes is needed
+  for revocation to reach them all; see "Caching access token lookups" in `docs/resource_server.rst`.
 * #1946 Support for Django 6.1. The PostgreSQL, MySQL and Oracle CI checks move from Django 6.0
   to 6.1, so they now cover Django 5.2 and 6.1.
 * #1902 ID Tokens can carry the `acr` claim (OpenID Connect Core 1.0 §2), reported by the new
