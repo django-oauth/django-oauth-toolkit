@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Callable, Optional, Union
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 
 from django.apps import apps
 from django.conf import settings
@@ -2164,17 +2164,60 @@ def is_origin_allowed(origin, allowed_origins):
     :param allowed_origins: A list of Origin URIs that are allowed
     """
 
-    parsed_origin = urlparse(origin)
+    parsed_origin = urlsplit(origin)
 
     if parsed_origin.scheme not in oauth2_settings.ALLOWED_SCHEMES:
         return False
+    # An Origin never carries credentials; one that does is not the
+    # registered origin even when the host matches.
+    if "@" in parsed_origin.netloc or not parsed_origin.hostname:
+        return False
+    try:
+        origin_port = parsed_origin.port
+    except ValueError:
+        return False
 
     for allowed_origin in allowed_origins:
-        parsed_allowed_origin = urlparse(allowed_origin)
-        if (
-            parsed_allowed_origin.scheme == parsed_origin.scheme
-            and parsed_allowed_origin.netloc == parsed_origin.netloc
-        ):
+        parsed_allowed_origin = urlsplit(allowed_origin)
+        if parsed_allowed_origin.scheme != parsed_origin.scheme:
+            continue
+        if "@" in parsed_allowed_origin.netloc or not parsed_allowed_origin.hostname:
+            continue
+        try:
+            allowed_port = parsed_allowed_origin.port
+        except ValueError:
+            continue
+        # Compare the effective port: an explicit default port names the
+        # same origin as omitting it, which is how browsers serialize it.
+        default_port = {"http": 80, "https": 443, "ws": 80, "wss": 443}.get(parsed_origin.scheme)
+        # Port 0 is falsy but is not the default port, so test for None.
+        effective_origin_port = origin_port if origin_port is not None else default_port
+        effective_allowed_port = allowed_port if allowed_port is not None else default_port
+        if effective_origin_port != effective_allowed_port:
+            continue
+        # .hostname is lowercased by urlsplit(), so a registered origin
+        # spelled with an uppercase host matches the browser's spelling.
+        allowed_hostname = parsed_allowed_origin.hostname
+        if oauth2_settings.ALLOW_URI_WILDCARDS and allowed_hostname.startswith("*"):
+            # clean() accepts wildcard allowed origins under this setting
+            # and the docs promise endsWith matching, as for redirect URIs.
+            # Only honour the shape clean() is meant to accept -- a single
+            # leading wildcard in the third-or-higher label -- so a stored
+            # value such as "*" or "*.com" cannot match every origin. A
+            # trailing root dot does not add a label: "*.com." and
+            # "*example.com." are second-level wildcards, not third-level.
+            # The wildcard must also expand to at least one character.
+            labels = allowed_hostname.removesuffix(".").split(".")
+            suffix = allowed_hostname[1:]
+            if (
+                len(labels) >= 3
+                and all(labels)
+                and "*" not in suffix
+                and len(parsed_origin.hostname) > len(suffix)
+                and parsed_origin.hostname.endswith(suffix)
+            ):
+                return True
+        elif allowed_hostname == parsed_origin.hostname:
             return True
 
     return False

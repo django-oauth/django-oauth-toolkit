@@ -26,6 +26,7 @@ from oauth2_provider.models import (
     get_grant_model,
     get_id_token_model,
     get_refresh_token_model,
+    is_origin_allowed,
     redirect_to_uri_allowed,
     refresh_token_expire_timedelta,
 )
@@ -2114,6 +2115,63 @@ def test_application_origin_allowed_http(oauth2_settings, cors_application):
     """Test that http schemes are allowed because http was added to ALLOWED_SCHEMES"""
     assert cors_application.origin_allowed("https://example.com")
     assert cors_application.origin_allowed("http://example.com")
+
+
+def test_wildcard_allowed_origin_matches_subdomains(oauth2_settings):
+    # clean() accepts a wildcard allowed_origin when ALLOW_URI_WILDCARDS is
+    # on and the docs promise endsWith matching, so request-time matching
+    # must honour it instead of comparing the netloc verbatim.
+    oauth2_settings.ALLOW_URI_WILDCARDS = True
+    allowed = ["https://*.example.com", "https://*--sitename.netlify.app"]
+    assert is_origin_allowed("https://app.example.com", allowed)
+    assert is_origin_allowed("https://deploy-preview-42--sitename.netlify.app", allowed)
+    assert not is_origin_allowed("https://example.com", allowed)
+    assert not is_origin_allowed("https://evilexample.com", allowed)
+    assert not is_origin_allowed("https://app.example.com.evil.com", allowed)
+    # The wildcard must expand to something.
+    assert not is_origin_allowed("https://.example.com", allowed)
+    assert not is_origin_allowed("https://-partial.example.com", ["https://*-partial.example.com"])
+    # A stored second-level wildcard must never match, even spelled with a
+    # trailing root dot (which clean() currently lets through): "*.com."
+    # would otherwise allow every .com. origin and "*example.com." would
+    # allow evilexample.com. as a suffix match.
+    assert not is_origin_allowed("https://evil.com", ["https://*"])
+    assert not is_origin_allowed("https://evil.com", ["https://*.com"])
+    assert not is_origin_allowed("https://evil.com.", ["https://*.com."])
+    assert not is_origin_allowed("https://evilexample.com.", ["https://*example.com."])
+    assert not is_origin_allowed("https://evil-partial.com.", ["https://*-partial.com."])
+    # A trailing root dot on a genuine third-level wildcard still matches
+    # the same spelling of a subdomain origin.
+    assert is_origin_allowed("https://app.example.com.", ["https://*.example.com."])
+    assert not is_origin_allowed("http://app.example.com", allowed)
+    # The port is still part of the origin.
+    assert not is_origin_allowed("https://app.example.com:8443", allowed)
+    assert is_origin_allowed("https://app.example.com:8443", ["https://*.example.com:8443"])
+
+
+def test_wildcard_allowed_origin_requires_the_setting(oauth2_settings):
+    oauth2_settings.ALLOW_URI_WILDCARDS = False
+    assert not is_origin_allowed("https://app.example.com", ["https://*.example.com"])
+
+
+def test_allowed_origin_matching_ignores_host_case_and_default_port(oauth2_settings):
+    # Both spellings pass clean() and name the same origin a browser sends
+    # (lowercase host, default port omitted), so they must match it.
+    assert is_origin_allowed("https://example.com", ["https://EXAMPLE.com"])
+    assert is_origin_allowed("https://example.com", ["https://example.com:443"])
+    assert is_origin_allowed("https://example.com:443", ["https://example.com"])
+    assert not is_origin_allowed("https://example.com:8443", ["https://example.com"])
+    # Port 0 is not the default port, despite being falsy.
+    assert not is_origin_allowed("https://example.com:0", ["https://example.com"])
+    assert not is_origin_allowed("https://example.com", ["https://example.com:0"])
+    # ws/wss have default ports too.
+    oauth2_settings.ALLOWED_SCHEMES = ["https", "ws", "wss"]
+    assert is_origin_allowed("wss://example.com:443", ["wss://example.com"])
+    assert is_origin_allowed("ws://example.com", ["ws://example.com:80"])
+    assert not is_origin_allowed("wss://example.com:80", ["wss://example.com"])
+    assert not is_origin_allowed("https://user@example.com", ["https://example.com"])
+    assert not is_origin_allowed("https://example.com", ["https://user@example.com"])
+    assert not is_origin_allowed("https://example.com:abc", ["https://example.com"])
 
 
 def test_redirect_to_uri_allowed_expects_allowed_uri_list():
