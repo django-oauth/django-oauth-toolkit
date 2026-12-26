@@ -629,6 +629,71 @@ class TestHashedRefreshTokenRotation(TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertIn("access_token", json.loads(second.content))
 
+    def test_concurrent_refresh_with_hashed_storage_returns_invalid_grant(self):
+        # Regression for #2002: two concurrent refresh requests both pass
+        # validate_refresh_token before either rotates; the loser sees
+        # previous_access_token with a blank token under hashed storage and
+        # must return invalid_grant instead of crashing with AccessToken.DoesNotExist.
+        from unittest import mock
+
+        from oauth2_provider.oauth2_validators import OAuth2Validator
+
+        self.oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE = True
+        self.oauth2_settings.ROTATE_REFRESH_TOKEN = True
+        self.oauth2_settings.REFRESH_TOKEN_REUSE_PROTECTION = True
+        self.oauth2_settings.REFRESH_TOKEN_GRACE_PERIOD_SECONDS = 0
+        headers = get_basic_auth_header(self.application.client_id, CLEARTEXT_SECRET)
+        first = post_form(
+            self.client,
+            reverse("oauth2_provider:token"),
+            data={"grant_type": "password", "username": "ro", "password": "123456"},
+            **headers,
+        )
+        refresh = json.loads(first.content)["refresh_token"]
+
+        original_validate = OAuth2Validator.validate_refresh_token
+        winner_response = None
+
+        def validate_then_complete_winner(validator_self, rt, client, request, *args, **kwargs):
+            nonlocal winner_response
+            result = original_validate(validator_self, rt, client, request, *args, **kwargs)
+            if winner_response is None:
+                # Simulate the winning concurrent request finishing its rotation after
+                # this request already passed validate_refresh_token.
+                winner_response = "in_progress"
+                winner_response = post_form(
+                    self.client,
+                    reverse("oauth2_provider:token"),
+                    data={"grant_type": "refresh_token", "refresh_token": refresh},
+                    **headers,
+                )
+            return result
+
+        with mock.patch.object(
+            OAuth2Validator,
+            "validate_refresh_token",
+            autospec=True,
+            side_effect=validate_then_complete_winner,
+        ):
+            loser_response = post_form(
+                self.client,
+                reverse("oauth2_provider:token"),
+                data={"grant_type": "refresh_token", "refresh_token": refresh},
+                **headers,
+            )
+
+        self.assertEqual(winner_response.status_code, 200)
+        winner_body = json.loads(winner_response.content)
+        self.assertTrue(winner_body["access_token"])
+        self.assertTrue(winner_body["refresh_token"])
+
+        self.assertEqual(loser_response.status_code, 400)
+        self.assertEqual(json.loads(loser_response.content)["error"], "invalid_grant")
+
+        # The winner's access token must still exist in the database.
+        winner_checksum = hashlib.sha256(winner_body["access_token"].encode()).hexdigest()
+        self.assertTrue(AccessToken.objects.filter(token_checksum=winner_checksum).exists())
+
 
 @pytest.mark.usefixtures("oauth2_settings")
 class TestHashedNonRotatingRefreshToken(TestCase):
