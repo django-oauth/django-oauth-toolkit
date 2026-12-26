@@ -422,6 +422,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* The SSRF-hardened document fetcher (`oauth2_provider.core.safe_fetch`, used for CIMD
+  metadata, `jwks_uri` key sets and `request_uri` request objects) now answers a URL
+  whose authority `urlsplit()` itself refuses -- an unbalanced IPv6 bracket or
+  characters that fail NFKC normalization -- with the caller's fetch error instead of
+  raising `ValueError`, and no longer treats `application/+json` (no subtype) as a
+  JSON media type.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

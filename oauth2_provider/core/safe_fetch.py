@@ -108,22 +108,28 @@ def fetch_https_document(url, *, timeout, read_response, exc_class=SafeFetchErro
     # urlsplit, not urlparse: urlparse splits a legacy ";params" component off
     # the last path segment, which would silently drop it from the fetched
     # target; urlsplit keeps the path verbatim.
-    parsed = urlsplit(url)
-    if parsed.scheme != "https":
-        raise exc_class("URL must use the https scheme")
-    if not parsed.hostname:
-        raise exc_class("URL must contain a host")
     try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
         port = parsed.port or 443
     except ValueError as exc:
-        raise exc_class("URL has an invalid port") from exc
+        # urlsplit() itself refuses some authorities (an unbalanced IPv6
+        # bracket, characters that fail NFKC normalization) and .port
+        # refuses an out-of-range port. The module contract is that
+        # everything raised here is the caller's exception class, so a
+        # malformed client-supplied URL is a fetch failure, not a 500.
+        raise exc_class("URL is not a valid https URL") from exc
+    if parsed.scheme != "https":
+        raise exc_class("URL must use the https scheme")
+    if not hostname:
+        raise exc_class("URL must contain a host")
     # Presence check, not truthiness: https://@example.com/ has an empty but
     # present userinfo component (and would leak the "@" into the Host header
     # via parsed.netloc).
     if parsed.username is not None or parsed.password is not None:
         raise exc_class("URL must not contain a userinfo component")
 
-    ips = resolve_and_validate(parsed.hostname, port, exc_class=exc_class)
+    ips = resolve_and_validate(hostname, port, exc_class=exc_class)
 
     path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
     # parsed.netloc is the authority minus userinfo (already rejected), so it
@@ -156,7 +162,7 @@ def fetch_https_document(url, *, timeout, read_response, exc_class=SafeFetchErro
             retries=False,
             maxsize=1,
             ssl_context=ssl_context,
-            server_hostname=parsed.hostname,
+            server_hostname=hostname,
         )
         try:
             response = pool.urlopen(
@@ -182,8 +188,16 @@ def fetch_https_document(url, *, timeout, read_response, exc_class=SafeFetchErro
 def media_type_is_json(content_type):
     """True for application/json and RFC 6839 application/<subtype>+json."""
     media_type = (content_type or "").split(";")[0].strip().lower()
-    return media_type == "application/json" or (
-        media_type.startswith("application/") and media_type.endswith("+json")
+    if media_type == "application/json":
+        return True
+    # RFC 6839 structured suffix: application/<subtype>+json, where the
+    # subtype must be present -- "application/+json" names no subtype.
+    subtype = media_type[len("application/") : -len("+json")]
+    return (
+        media_type.startswith("application/")
+        and media_type.endswith("+json")
+        and bool(subtype)
+        and "/" not in subtype
     )
 
 

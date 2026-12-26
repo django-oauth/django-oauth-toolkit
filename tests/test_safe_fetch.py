@@ -58,6 +58,8 @@ def _patch_network(mocker, response):
         "https://user:pass@example.com/jwks.json",  # userinfo
         "https://@example.com/jwks.json",  # empty but present userinfo
         "https://:@example.com/jwks.json",  # empty username and password
+        "https://[::1/jwks.json",  # unbalanced IPv6 bracket: urlsplit() raises
+        "https://exa\u2100mple.com/jwks.json",  # NFKC-invalid netloc: urlsplit() raises
     ],
 )
 def test_fetch_rejects_invalid_urls(url):
@@ -154,6 +156,7 @@ def test_media_type_is_json():
     assert safe_fetch.media_type_is_json("application/jwk-set+json; charset=utf-8") is True
     assert safe_fetch.media_type_is_json("text/html") is False
     assert safe_fetch.media_type_is_json(None) is False
+    assert safe_fetch.media_type_is_json("application/+json") is False
 
 
 def test_exhausted_timeout_reports_explicit_message(mocker):
