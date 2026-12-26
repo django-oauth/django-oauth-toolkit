@@ -865,6 +865,15 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                         request, refresh_token_code, access_token, refresh_token_instance
                     )
                 else:
+                    if (
+                        oauth2_settings.COMPLIANT_BCP_RFC9700_TOKEN_STORAGE
+                        or not previous_access_token.token
+                    ):
+                        # Under hashed token storage (RFC 9700), plaintext tokens are not
+                        # persisted, so the previously minted token pair cannot be replayed
+                        # to a concurrent refresh request (#2002).
+                        raise errors.InvalidGrantError(request=request)
+
                     # make sure that the token data we're returning matches
                     # the existing token
                     existing_refresh_token = RefreshToken.objects.filter(
@@ -881,6 +890,8 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
                         existing_refresh_token = self._create_refresh_token(
                             request, refresh_token_code, previous_access_token, refresh_token_instance
                         )
+                    elif not existing_refresh_token.token:
+                        raise errors.InvalidGrantError(request=request)
                     token["access_token"] = previous_access_token.token
                     token["refresh_token"] = existing_refresh_token.token
                     token["scope"] = previous_access_token.scope
