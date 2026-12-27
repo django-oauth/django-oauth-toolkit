@@ -28,5 +28,8 @@ class OAuth2ResponseRedirect(HttpResponse):
         parsed = urlparse(str(redirect_to))
         if not parsed.scheme:
             raise DisallowedRedirect("OAuth2 redirects require a URI scheme.")
-        if parsed.scheme not in self.allowed_schemes:
+        # urlparse() lowercases the scheme, and get_allowed_schemes() may
+        # legitimately return e.g. "HTTPS" (the redirect-URI validator
+        # lowercases it for the same reason), so compare case-insensitively.
+        if parsed.scheme not in {scheme.lower() for scheme in self.allowed_schemes}:
             raise DisallowedRedirect("Redirect to scheme {!r} is not permitted".format(parsed.scheme))

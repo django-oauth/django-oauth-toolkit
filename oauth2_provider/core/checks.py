@@ -81,7 +81,7 @@ _BCP_CONFIG_GATES = [
     ),
     (
         "COMPLIANT_BCP_RFC9700_REDIRECT_URI_SCHEME",
-        lambda settings: "http" in settings.ALLOWED_REDIRECT_URI_SCHEMES,
+        lambda settings: "http" in {s.lower() for s in settings.ALLOWED_REDIRECT_URI_SCHEMES},
         "plaintext `http` redirect URIs are allowed (§2.1)",
         "oauth2_provider.W008",
         "oauth2_provider.E003",
