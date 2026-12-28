@@ -1166,6 +1166,42 @@ class TestOAuth2ValidatorErrorResourceToken(TestCase):
             )
         self.assertIsNone(access_token)
 
+    def test_malformed_introspection_response_returns_none(self):
+        """
+        A malformed introspection response fails closed with no access
+        token, like a malformed ``aud`` claim, instead of raising a
+        TypeError/OverflowError out of bearer-token validation (a 500 on
+        the resource server) or caching a token built from bad claims.
+        """
+        bodies = [
+            b'["active"]',
+            b'"active"',
+            b'{"active": true, "exp": "soon"}',
+            b'{"active": true, "exp": true}',
+            b'{"active": true, "exp": 999999999999999999}',
+            b'{"active": true, "exp": NaN}',
+            b'{"active": true, "scope": ["read"]}',
+            b'{"active": true, "username": 123}',
+            b'{"active": true, "username": ""}',
+            b'{"active": true, "username": null}',
+            # A valid username must not create a local user when a later
+            # claim (here ``exp``) is malformed.
+            b'{"active": true, "username": "mallory", "exp": "soon"}',
+        ]
+        for body in bodies:
+            with self.subTest(body=body):
+                mock_response = requests.Response()
+                mock_response.status_code = 200
+                mock_response._content = body
+                with mock.patch("requests.post") as mock_post:
+                    mock_post.return_value = mock_response
+                    access_token = self.validator._get_token_from_authentication_server(
+                        self.token, self.introspection_url, self.introspection_token, None
+                    )
+                self.assertIsNone(access_token)
+        self.assertFalse(AccessToken.objects.exists())
+        self.assertFalse(UserModel.objects.filter(username="mallory").exists())
+
     def test_response_without_active_claim_returns_none(self):
         """
         An introspection response with no ``active`` member at all yields no access token.

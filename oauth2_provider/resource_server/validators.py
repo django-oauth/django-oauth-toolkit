@@ -17,6 +17,7 @@ import base64
 import hashlib
 import http.client
 import logging
+import math
 import posixpath
 import urllib.parse
 from collections import OrderedDict
@@ -235,33 +236,25 @@ class ResourceServerValidatorMixin:
             log.exception("Introspection: Failed to parse response as json")
             return None
 
-        if "active" in content and content["active"] is True:
-            if "username" in content:
-                user = self.get_or_create_user_from_content(content)
-            else:
-                user = None
+        if not isinstance(content, dict):
+            log.warning("Rejecting token: malformed introspection response: %r", content)
+            return None
 
-            max_caching_time = datetime.now(tz=datetime_timezone.utc) + timedelta(
-                seconds=oauth2_settings.RESOURCE_SERVER_TOKEN_CACHING_SECONDS
-            )
-
-            if "exp" in content:
-                expires = datetime.fromtimestamp(content["exp"], tz=datetime_timezone.utc)
-                exp_time_zone = oauth2_settings.AUTHENTICATION_SERVER_EXP_TIME_ZONE
-                if exp_time_zone != "UTC":
-                    # Deprecated AUTHENTICATION_SERVER_EXP_TIME_ZONE workaround: reinterpret the
-                    # exp wall-clock time as being in the configured (non-UTC) time zone.
-                    expires = make_aware(expires.replace(tzinfo=None), timezone=get_timezone(exp_time_zone))
-                if expires > max_caching_time:
-                    expires = max_caching_time
-            else:
-                expires = max_caching_time
-
+        if content.get("active") is True:
+            # The claims below are cached on a local AccessToken (and a
+            # username creates a local user), so a malformed one must fail
+            # closed like a malformed ``aud`` instead of raising out of
+            # bearer-token validation or persisting a token built from it.
+            username = content.get("username")
+            if "username" in content and not (isinstance(username, str) and username):
+                log.warning(
+                    "Rejecting token: malformed 'username' claim in introspection response: %r", username
+                )
+                return None
             scope = content.get("scope", "")
-
-            if not settings.USE_TZ:
-                expires = timezone.make_naive(expires, expires.tzinfo)
-
+            if not isinstance(scope, str):
+                log.warning("Rejecting token: malformed 'scope' claim in introspection response: %r", scope)
+                return None
             # RFC 8707: Map introspection 'aud' claim to resource field.
             # RFC 7662 defines 'aud' as a string or array of strings. 'aud' is a
             # security restriction, so a malformed value must fail closed: treating
@@ -272,6 +265,39 @@ class ResourceServerValidatorMixin:
             elif not isinstance(aud, list) or not all(isinstance(entry, str) for entry in aud):
                 log.warning("Rejecting token: malformed 'aud' claim in introspection response: %r", aud)
                 return None
+            max_caching_time = datetime.now(tz=datetime_timezone.utc) + timedelta(
+                seconds=oauth2_settings.RESOURCE_SERVER_TOKEN_CACHING_SECONDS
+            )
+
+            if "exp" in content:
+                exp = content["exp"]
+                if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not math.isfinite(exp):
+                    log.warning("Rejecting token: malformed 'exp' claim in introspection response: %r", exp)
+                    return None
+                try:
+                    expires = datetime.fromtimestamp(exp, tz=datetime_timezone.utc)
+                except (OverflowError, OSError, ValueError):
+                    log.warning("Rejecting token: malformed 'exp' claim in introspection response: %r", exp)
+                    return None
+                exp_time_zone = oauth2_settings.AUTHENTICATION_SERVER_EXP_TIME_ZONE
+                if exp_time_zone != "UTC":
+                    # Deprecated AUTHENTICATION_SERVER_EXP_TIME_ZONE workaround: reinterpret the
+                    # exp wall-clock time as being in the configured (non-UTC) time zone.
+                    expires = make_aware(expires.replace(tzinfo=None), timezone=get_timezone(exp_time_zone))
+                if expires > max_caching_time:
+                    expires = max_caching_time
+            else:
+                expires = max_caching_time
+
+            # Only now that every claim has been validated may a local
+            # user be created from the username.
+            if "username" in content:
+                user = self.get_or_create_user_from_content(content)
+            else:
+                user = None
+
+            if not settings.USE_TZ:
+                expires = timezone.make_naive(expires, expires.tzinfo)
 
             token_checksum = hashlib.sha256(token.encode("utf-8")).hexdigest()
             # Respect hashed-at-rest storage (RFC 9700): the resource-server token cache

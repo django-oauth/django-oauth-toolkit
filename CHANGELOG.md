@@ -422,6 +422,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* A malformed response from a remote token introspection endpoint (RFC 7662) no longer ends
+  bearer-token validation with an error on the resource server. A response that is not a JSON
+  object, or whose `username`, `scope` or `exp` claim is of the wrong type (including a
+  non-finite or out-of-range `exp`), is refused with no access token, as a malformed `aud`
+  claim already was; the claims are checked before a local user is created from `username`.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming
