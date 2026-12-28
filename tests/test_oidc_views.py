@@ -1014,6 +1014,29 @@ def test_rp_initiated_logout_orphaned_id_token_missmatch_client_id(
 
 
 @pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_rp_initiated_logout_unknown_client_id(logged_in_client, rp_settings, method):
+    # A `client_id` that names no Application is an unknown client (400), not an unhandled
+    # Application.DoesNotExist (500).
+    rsp = getattr(logged_in_client, method)(
+        reverse("oauth2_provider:rp-initiated-logout"),
+        data={"client_id": "not-a-registered-client", "allow": True},
+    )
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidOIDCClientError)
+    assert is_logged_in(logged_in_client)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rp_initiated_logout_unknown_client_id_logged_out(client, rp_settings):
+    rsp = client.get(
+        reverse("oauth2_provider:rp-initiated-logout"), data={"client_id": "not-a-registered-client"}
+    )
+    assert rsp.status_code == 400
+    assert isinstance(rsp.context["error"], InvalidOIDCClientError)
+
+
+@pytest.mark.django_db(databases="__all__")
 @pytest.mark.parametrize("token", MALFORMED_JWTS.values(), ids=MALFORMED_JWTS.keys())
 def test_rp_initiated_logout_malformed_id_token_hint(logged_in_client, rp_settings, token):
     # A malformed `id_token_hint` is an invalid ID Token (400), not an unhandled error (500) (#1949).
