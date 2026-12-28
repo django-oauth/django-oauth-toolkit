@@ -422,7 +422,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
-* An RP-Initiated Logout request whose `client_id` names no registered Application is answered
+* #2020 An RP-Initiated Logout request whose `client_id` names no registered Application is answered
   with HTTP 400 and the "The client is unknown or no client has been included." error page,
   instead of failing with HTTP 500 (`Application.DoesNotExist`).
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
