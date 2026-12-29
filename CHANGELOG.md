@@ -422,6 +422,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* Redirect schemes are matched case-insensitively at request time, as they already were when a
+  redirect URI is stored: an application whose `get_allowed_schemes()` returns `"HTTPS"` (or an
+  `ALLOWED_REDIRECT_URI_SCHEMES` setting spelled that way) no longer has its authorization and
+  RP-Initiated Logout redirects refused with `DisallowedRedirect` / `InvalidOIDCRedirectURIError`,
+  and the RFC 9700 redirect-scheme system check now also fires for `"HTTP"`. Origins follow
+  the same rule: `ALLOWED_SCHEMES = ["HTTPS"]` no longer rejects every origin in
+  `is_origin_allowed()` or in `allowed_origins` validation.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

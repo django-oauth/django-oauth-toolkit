@@ -434,7 +434,7 @@ class RPInitiatedLogoutView(OIDCLogoutOnlyMixin, FormView):
             scheme == "http" and application.client_type != "confidential"
         ):
             raise InvalidOIDCRedirectURIError("http is only allowed with confidential clients.")
-        if scheme not in application.get_allowed_schemes():
+        if scheme not in {s.lower() for s in application.get_allowed_schemes()}:
             raise InvalidOIDCRedirectURIError(f'Redirect to scheme "{scheme}" is not permitted.')
         if not application.post_logout_redirect_uri_allowed(post_logout_redirect_uri):
             raise InvalidOIDCRedirectURIError("This client does not have this redirect uri registered.")
