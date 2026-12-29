@@ -382,8 +382,10 @@ class TestDefaultValidatorFactories(TestCase):
         self.assertFalse(validator.allow_path)
         self.assertFalse(validator.allow_query)
         self.assertFalse(validator.allow_fragments)
-        # Passed through verbatim, and taken from the setting rather than the application.
-        self.assertEqual(validator.schemes, self.oauth2_settings.ALLOWED_SCHEMES)
+        # Taken from the setting rather than the application, lowercased.
+        self.assertEqual(
+            validator.schemes, [scheme.lower() for scheme in self.oauth2_settings.ALLOWED_SCHEMES]
+        )
 
     def test_redirect_uri_validator_lowercases_application_schemes(self):
         # urlsplit() lowercases the scheme, so an application returning "HTTPS" from
@@ -393,14 +395,15 @@ class TestDefaultValidatorFactories(TestCase):
         validator("https://example.com/cb")
         validator("com.example.app:/oauth2redirect")
 
-    def test_allowed_origin_validator_does_not_lowercase_schemes(self):
-        # ALLOWED_SCHEMES is compared verbatim at request time by is_origin_allowed(), so
-        # lowercasing it here would let clean() accept an origin that is rejected later.
+    def test_allowed_origin_validator_lowercases_schemes(self):
+        # ALLOWED_SCHEMES spelled "HTTPS" must accept an https origin here and
+        # at request time (is_origin_allowed lowercases it too).
         self.oauth2_settings.ALLOWED_SCHEMES = ["HTTPS"]
         validator = default_allowed_origin_validator(_FakeApplication(["https"]))
-        self.assertEqual(validator.schemes, ["HTTPS"])
+        self.assertEqual(validator.schemes, ["https"])
+        validator("https://example.com")
         with self.assertRaises(ValidationError):
-            validator("https://example.com")
+            validator("http://example.com")
 
     def test_factories_read_wildcard_setting_at_call_time(self):
         # Settings are imported inside the factory bodies, so a change is picked up

@@ -263,11 +263,12 @@ def default_allowed_origin_validator(application: "AbstractApplication") -> Allo
     # https for CORS; adding "http" is supported for local development, and needs
     # OAUTHLIB_INSECURE_TRANSPORT set as well.
     #
-    # Unlike the redirect schemes above, it is passed through exactly as configured. Origins
-    # are compared against it verbatim at request time by is_origin_allowed(), so lowercasing
-    # here would let clean() accept an origin the request-time check then rejects.
+    # Lowercased like the redirect schemes above: urlsplit() lowercases an
+    # origin's scheme, and is_origin_allowed() lowercases ALLOWED_SCHEMES at
+    # request time too, so "HTTPS" in the setting accepts https origins in
+    # clean() and at request time alike.
     return AllowedURIValidator(
-        oauth2_settings.ALLOWED_SCHEMES,
+        [scheme.lower() for scheme in oauth2_settings.ALLOWED_SCHEMES],
         "allowed origin",
         allow_hostname_wildcard=oauth2_settings.ALLOW_URI_WILDCARDS,
     )

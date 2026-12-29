@@ -2166,7 +2166,9 @@ def is_origin_allowed(origin, allowed_origins):
 
     parsed_origin = urlparse(origin)
 
-    if parsed_origin.scheme not in oauth2_settings.ALLOWED_SCHEMES:
+    # urlparse() lowercases the scheme, so ALLOWED_SCHEMES spelled e.g.
+    # "HTTPS" must be lowercased too, as the origin validator now does.
+    if parsed_origin.scheme not in {scheme.lower() for scheme in oauth2_settings.ALLOWED_SCHEMES}:
         return False
 
     for allowed_origin in allowed_origins:

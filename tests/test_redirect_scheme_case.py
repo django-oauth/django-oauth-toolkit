@@ -15,6 +15,8 @@ from oauth2_provider.authorization_server.oidc.views import RPInitiatedLogoutVie
 from oauth2_provider.core.checks import _BCP_CONFIG_GATES
 from oauth2_provider.core.exceptions import InvalidOIDCRedirectURIError
 from oauth2_provider.core.http import OAuth2ResponseRedirect
+from oauth2_provider.models import is_origin_allowed
+from oauth2_provider.settings import oauth2_settings
 
 
 @pytest.mark.parametrize(
@@ -63,3 +65,11 @@ def test_bcp_redirect_scheme_check_fires_for_uppercase_http():
     )
     assert gate(SimpleNamespace(ALLOWED_REDIRECT_URI_SCHEMES=["HTTP", "https"])) is True
     assert gate(SimpleNamespace(ALLOWED_REDIRECT_URI_SCHEMES=["https"])) is False
+
+
+def test_is_origin_allowed_matches_allowed_schemes_case_insensitively(monkeypatch):
+    monkeypatch.setattr(oauth2_settings, "ALLOWED_SCHEMES", ["HTTPS"])
+    assert is_origin_allowed("https://example.com", ["https://example.com"])
+    assert is_origin_allowed("HTTPS://example.com", ["https://example.com"])
+    assert not is_origin_allowed("http://example.com", ["http://example.com"])
+    assert not is_origin_allowed("https://other.example.com", ["https://example.com"])
