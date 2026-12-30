@@ -422,6 +422,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* `createapplication` now raises `CommandError` (non-zero exit status) when validation
+  fails instead of printing the errors to stdout and exiting 0, so provisioning scripts
+  can tell that no application was created. `TokenHasReadWriteScope` also accepts a
+  tuple `required_scopes` instead of raising `TypeError`.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

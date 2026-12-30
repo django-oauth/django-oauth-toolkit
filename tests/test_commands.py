@@ -156,17 +156,20 @@ class CreateApplicationTest(TestCase):
     def test_validation_failed_message(self):
         import django
 
-        output = StringIO()
-        call_command(
-            "createapplication",
-            "confidential",
-            "authorization-code",
-            "--redirect-uris=http://example.com http://example2.com",
-            "--user=783",
-            stdout=output,
-        )
+        # Validation failure is a CommandError (non-zero exit), not a
+        # message on stdout with a success status.
+        with self.assertRaises(CommandError) as ctx:
+            call_command(
+                "createapplication",
+                "confidential",
+                "authorization-code",
+                "--redirect-uris=http://example.com http://example2.com",
+                "--user=783",
+                stdout=StringIO(),
+            )
+        self.assertEqual(Application.objects.count(), 0)
 
-        output_str = output.getvalue()
+        output_str = str(ctx.exception)
         self.assertIn("user", output_str)
         self.assertIn("783", output_str)
         if django.VERSION < (5, 2):

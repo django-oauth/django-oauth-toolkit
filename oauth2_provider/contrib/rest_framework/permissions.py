@@ -83,7 +83,9 @@ class TokenHasReadWriteScope(TokenHasScope):
         else:
             read_write_scope = oauth2_settings.WRITE_SCOPE
 
-        return required_scopes + [read_write_scope]
+        # required_scopes may be a tuple (an immutable class attribute);
+        # list() it before concatenating instead of raising TypeError.
+        return list(required_scopes) + [read_write_scope]
 
 
 class TokenHasResourceScope(TokenHasScope):

@@ -334,6 +334,18 @@ class TestOAuth2Authentication(TestCase):
         response = self.client.post("/oauth2-read-write-test/", HTTP_AUTHORIZATION=auth)
         self.assertEqual(response.status_code, 403)
 
+    def test_read_write_permission_tuple_required_scopes(self):
+        # A tuple required_scopes (immutable class attribute) must not
+        # raise TypeError when the read/write scope is appended.
+        from types import SimpleNamespace
+
+        view = SimpleNamespace(required_scopes=("scope1",))
+        request = SimpleNamespace(method="GET")
+        self.assertEqual(
+            TokenHasReadWriteScope().get_scopes(request, view),
+            ["scope1", "read"],
+        )
+
     def test_resource_scoped_permission_get_allow(self):
         self.access_token.scope = "resource1:read"
         self.access_token.save()

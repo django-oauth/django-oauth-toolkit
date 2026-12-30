@@ -1,7 +1,7 @@
 import argparse
 
 from django.core.exceptions import ValidationError
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from oauth2_provider.models import get_application_model
 
@@ -104,7 +104,9 @@ class Command(BaseCommand):
             errors = "\n ".join(
                 ["- " + err_key + ": " + str(err_value) for err_key, err_value in exc.message_dict.items()]
             )
-            self.stdout.write(self.style.ERROR("Please correct the following errors:\n %s" % errors))
+            # CommandError, not a styled message on stdout: a provisioning
+            # script must see a non-zero exit status when nothing was created.
+            raise CommandError("Please correct the following errors:\n %s" % errors)
         else:
             cleartext_secret = new_application.client_secret
             new_application.save()
