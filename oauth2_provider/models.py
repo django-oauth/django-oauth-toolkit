@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import math
 import time
 import uuid
 from collections import defaultdict
@@ -1798,6 +1799,27 @@ def revoke_access_token(access_token: AbstractAccessToken) -> None:
 
 
 def clear_expired():
+    # Validate before deleting anything: a batch size below 1 deleted
+    # nothing and looped forever recounting the same rows, and a negative
+    # or non-finite interval raised from time.sleep only after the first
+    # batch had already been deleted.
+    batch_size = oauth2_settings.CLEAR_EXPIRED_TOKENS_BATCH_SIZE
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ImproperlyConfigured(
+            f"CLEAR_EXPIRED_TOKENS_BATCH_SIZE must be a positive integer, got {batch_size!r}"
+        )
+    batch_interval = oauth2_settings.CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL
+    if (
+        isinstance(batch_interval, bool)
+        or not isinstance(batch_interval, (int, float))
+        or not math.isfinite(batch_interval)
+        or batch_interval < 0
+    ):
+        raise ImproperlyConfigured(
+            "CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL must be a non-negative "
+            f"number of seconds, got {batch_interval!r}"
+        )
+
     def batch_delete(queryset, query):
         CLEAR_EXPIRED_TOKENS_BATCH_SIZE = oauth2_settings.CLEAR_EXPIRED_TOKENS_BATCH_SIZE
         CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL = oauth2_settings.CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL

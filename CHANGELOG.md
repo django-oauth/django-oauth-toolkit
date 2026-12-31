@@ -422,6 +422,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   life. Django 5.2 and Python 3.11 are now the minimum supported versions.
 
 ### Fixed
+* `add_iss_to_redirect()` now preserves existing redirect parameters byte-for-byte and
+  treats a plain fragment anchor (`#section`) as an anchor, putting the RFC 9207 `iss`
+  in the query instead of corrupting the fragment.
+* `clear_expired()` rejects a non-positive `CLEAR_EXPIRED_TOKENS_BATCH_SIZE` (which
+  looped forever deleting nothing) and a negative/non-finite
+  `CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL` before deleting anything.
 * #1974 Three more malformed tokens no longer end the request with an error. A JSON serialization
   whose protected header sets `"b64": false` is read now: its payload is parsed when it is an
   unencoded string of claims, and refused when it is any other JSON type. An `aud` claim naming

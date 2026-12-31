@@ -451,6 +451,22 @@ def test_add_iss_to_redirect_single_iss_across_query_and_fragment():
     assert "iss=https%3A%2F%2Fas.example" in result
 
 
+def test_add_iss_to_redirect_preserves_plain_fragment_anchor():
+    # A fragment without "=" is an anchor, not implicit-response parameters:
+    # iss belongs in the query and the anchor must survive byte-for-byte.
+    result = add_iss_to_redirect("https://c.example/cb?code=abc#section", "https://as.example")
+    assert result == "https://c.example/cb?code=abc&iss=https%3A%2F%2Fas.example#section"
+
+
+def test_add_iss_to_redirect_preserves_raw_parameter_spelling():
+    # Existing parameters keep their exact encoding and bare-flag form;
+    # only the pre-existing iss is dropped.
+    result = add_iss_to_redirect("https://c.example/cb?state=a%20b&flag&iss=evil", "https://as.example")
+    assert result == "https://c.example/cb?state=a%20b&flag&iss=https%3A%2F%2Fas.example"
+    result = add_iss_to_redirect("https://c.example/cb#access_token=xyz&flag", "https://as.example")
+    assert result == "https://c.example/cb#access_token=xyz&flag&iss=https%3A%2F%2Fas.example"
+
+
 def test_add_iss_to_redirect_fragment():
     result = add_iss_to_redirect("https://c.example/cb#access_token=abc", "https://as.example")
     assert result.startswith("https://c.example/cb#")
