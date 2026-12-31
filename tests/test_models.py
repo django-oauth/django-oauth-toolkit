@@ -641,6 +641,29 @@ class TestClearExpired(BaseTestModels):
         result = excinfo.value.__class__.__name__
         assert result == "ImproperlyConfigured"
 
+    def test_clear_expired_rejects_unusable_batch_settings(self):
+        # Batch size < 1 deleted nothing and looped forever recounting;
+        # a negative interval raised from time.sleep only after a batch
+        # had already been deleted. Both must fail before any deletion.
+        cases = [
+            ("CLEAR_EXPIRED_TOKENS_BATCH_SIZE", 0),
+            ("CLEAR_EXPIRED_TOKENS_BATCH_SIZE", -1),
+            ("CLEAR_EXPIRED_TOKENS_BATCH_SIZE", "10"),
+            ("CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL", -1),
+            ("CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL", float("inf")),
+        ]
+        for setting, value in cases:
+            with self.subTest(setting=setting, value=value):
+                original = getattr(self.oauth2_settings, setting)
+                setattr(self.oauth2_settings, setting, value)
+                try:
+                    before = AccessToken.objects.count()
+                    with pytest.raises(ImproperlyConfigured, match=setting):
+                        clear_expired()
+                    assert AccessToken.objects.count() == before
+                finally:
+                    setattr(self.oauth2_settings, setting, original)
+
     def test_clear_expired_tokens_with_tokens(self):
         self.oauth2_settings.CLEAR_EXPIRED_TOKENS_BATCH_SIZE = 10
         self.oauth2_settings.CLEAR_EXPIRED_TOKENS_BATCH_INTERVAL = 0.0

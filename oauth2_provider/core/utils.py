@@ -1,7 +1,7 @@
 import functools
 import secrets
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import unquote_plus, urlencode, urlparse, urlunparse
 
 from django.conf import settings
 from jwcrypto import jwk
@@ -127,25 +127,43 @@ def user_code_generator(user_code_length: int = 8) -> str:
     return "".join(user_code)
 
 
+def _without_iss_parameter(component: str) -> str:
+    """*component* with any ``iss`` parameter removed, other segments verbatim."""
+    kept = [
+        segment
+        for segment in component.split("&")
+        if segment and unquote_plus(segment.split("=", 1)[0]) != "iss"
+    ]
+    return "&".join(kept)
+
+
 def add_iss_to_redirect(uri: str, issuer: str) -> str:
     """
     Append the RFC 9207 ``iss`` parameter to an authorization-response redirect URI.
 
     The parameter is added to the fragment for implicit responses (which carry their
-    parameters in the fragment) and to the query component otherwise.
+    parameters in the fragment) and to the query component otherwise. Existing
+    parameters keep their exact spelling: re-encoding them through
+    ``parse_qsl``/``urlencode`` rewrote e.g. ``state=a%20b&flag`` as
+    ``state=a+b&flag=``, and a plain fragment anchor (``#section``, no ``=``)
+    was mistaken for response parameters, corrupted to ``#section=&iss=...``
+    and given the issuer that belonged in the query.
     """
     parts = list(urlparse(uri))
     # RFC 9207 requires a single, unambiguous issuer, so drop any pre-existing `iss`
-    # from BOTH the query and the fragment (e.g. one carried in the registered redirect
-    # URI) before adding the server's value to whichever component carries the response.
-    query = [(k, v) for k, v in parse_qsl(parts[4], keep_blank_values=True) if k != "iss"]
-    fragment = [(k, v) for k, v in parse_qsl(parts[5], keep_blank_values=True) if k != "iss"]
-    if parts[5]:  # fragment present -> implicit/hybrid front-channel response
-        fragment.append(("iss", issuer))
+    # parameter from BOTH the query and the fragment (e.g. one carried in the
+    # registered redirect URI) before adding the server's value to whichever
+    # component carries the response.
+    query = _without_iss_parameter(parts[4])
+    fragment_is_parameters = "=" in parts[5]
+    fragment = _without_iss_parameter(parts[5]) if fragment_is_parameters else parts[5]
+    iss = urlencode([("iss", issuer)])
+    if fragment_is_parameters:
+        fragment = f"{fragment}&{iss}" if fragment else iss
     else:
-        query.append(("iss", issuer))
-    parts[4] = urlencode(query)
-    parts[5] = urlencode(fragment)
+        query = f"{query}&{iss}" if query else iss
+    parts[4] = query
+    parts[5] = fragment
     return urlunparse(parts)
 
 
