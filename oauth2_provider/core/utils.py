@@ -59,7 +59,9 @@ def jwk_allows_verification(key):
     if key.get("use", "sig") != "sig":
         return False
     key_ops = key.get("key_ops")
-    if key_ops is not None and "verify" not in key_ops:
+    # key_ops is a JSON array (RFC 7517 section 4.3). A bare string must not
+    # pass by substring ("unverify" contains "verify"), nor a mapping by key.
+    if key_ops is not None and (not isinstance(key_ops, (list, tuple)) or "verify" not in key_ops):
         return False
     return True
 

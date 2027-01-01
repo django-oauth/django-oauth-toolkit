@@ -1,3 +1,4 @@
+from django.core.exceptions import ImproperlyConfigured
 from oauthlib.common import UNICODE_ASCII_CHARACTER_SET
 from oauthlib.common import generate_client_id as oauthlib_generate_client_id
 
@@ -25,6 +26,11 @@ class ClientIdGenerator(BaseHashGenerator):
 class ClientSecretGenerator(BaseHashGenerator):
     def hash(self):
         length = oauth2_settings.CLIENT_SECRET_GENERATOR_LENGTH
+        if isinstance(length, bool) or not isinstance(length, int) or length < 1:
+            raise ImproperlyConfigured(
+                "CLIENT_SECRET_GENERATOR_LENGTH must be a positive integer, "
+                f"got {length!r}; a length below 1 would generate an empty client secret"
+            )
         chars = UNICODE_ASCII_CHARACTER_SET
         return oauthlib_generate_client_id(length=length, chars=chars)
 
