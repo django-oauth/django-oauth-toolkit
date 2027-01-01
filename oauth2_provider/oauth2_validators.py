@@ -366,7 +366,8 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
         additionally fetch that URL and persist an Application on first sight (or
         re-fetch a stale one), so a lookup here can perform network I/O and a
         write to the default database. A stored CIMD application registered with
-        an authentication method this server no longer registers is not loaded.
+        an authentication method this server no longer registers is not loaded,
+        nor is one whose metadata expired more than CIMD_MAX_STALE_SECONDS ago.
         """
         if request.client:
             # check for cached client, to save the db hit if this has already been loaded
@@ -408,7 +409,7 @@ class OAuth2Validator(ResourceServerValidatorMixin, RequestValidator):
             # See GH #1006.
             return None
         client = cimd.refresh_if_stale(client, request=request)
-        if not client.is_usable(request) or not cimd.is_usable_registration(client):
+        if client is None or not client.is_usable(request) or not cimd.is_usable_registration(client):
             # Failed to load application: Application %r is not usable
             return None
         request.client = client
