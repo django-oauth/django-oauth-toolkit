@@ -103,3 +103,15 @@ def test_user_code_generator_uses_csprng(mocker):
     # instead, secrets.choice would not be called and neither assertion would hold.
     assert user_code == "AAAAAAAA"
     assert secrets_choice.call_count == 8
+
+
+def test_jwk_allows_verification_rejects_non_array_key_ops():
+    # key_ops is a JSON array; a string must not pass by substring
+    # ("unverify" contains "verify") nor a mapping by key presence.
+    assert utils.jwk_allows_verification({"key_ops": ["verify"]}) is True
+    assert utils.jwk_allows_verification({"key_ops": ["sign"]}) is False
+    assert utils.jwk_allows_verification({"key_ops": "verify"}) is False
+    assert utils.jwk_allows_verification({"key_ops": "unverify"}) is False
+    assert utils.jwk_allows_verification({"key_ops": {"verify": True}}) is False
+    assert utils.jwk_allows_verification({}) is True
+    assert utils.jwk_allows_verification({"use": "enc", "key_ops": ["verify"]}) is False
