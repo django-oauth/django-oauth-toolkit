@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 ### Added
+* #1873 New `CIMD_MAX_STALE_SECONDS` setting: how long a Client ID Metadata Document client is still
+  served after its cached metadata expired while the document cannot be re-fetched. The default,
+  `None`, keeps the previous behaviour of no limit, under which a key in a `private_key_jwt`
+  client's inline `jwks` that the client has since replaced keeps authenticating for as long as its
+  document is unreachable. Past the limit the client is refused until a re-fetch succeeds; its stored
+  application and the tokens already issued to it are left as they are. Serving expired metadata is now logged at `INFO`, and a
+  refusal at `WARNING`.
 * #1946 Support for Django 6.1. The PostgreSQL, MySQL and Oracle CI checks move from Django 6.0
   to 6.1, so they now cover Django 5.2 and 6.1.
 * #1902 ID Tokens can carry the `acr` claim (OpenID Connect Core 1.0 §2), reported by the new

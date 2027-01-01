@@ -195,6 +195,7 @@ DEFAULTS = {
     "CIMD_MAX_DOCUMENT_SIZE": 16 * 1024,  # draft §6.6 recommends ~5 KB; headroom, still bounded
     "CIMD_METADATA_MIN_AGE_SECONDS": 300,
     "CIMD_METADATA_MAX_AGE_SECONDS": 86400,
+    "CIMD_MAX_STALE_SECONDS": None,  # None = an expired registration is served without a limit
     "CIMD_FAILURE_BACKOFF_SECONDS": 60,
     "CIMD_MAX_CONCURRENT_FETCHES": 10,  # 0 or None disables the in-flight cap
     # RFC 7523 JWT client authentication (private_key_jwt / client_secret_jwt)

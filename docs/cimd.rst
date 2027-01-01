@@ -40,7 +40,9 @@ introspect only with an access token carrying the ``introspection`` scope; one u
 assertion. To turn the flag off as CIMD clients are first seen, see
 :ref:`introspection-open-registration`.
 Subsequent requests (and refresh-token exchanges) load that stored application without re-fetching,
-until its cached metadata expires (``cimd_expires_at``), at which point the next use re-fetches.
+until its cached metadata expires (``cimd_expires_at``), at which point the next use re-fetches. When
+that re-fetch fails, the stored application is served as it is; ``CIMD_MAX_STALE_SECONDS`` bounds for
+how long (see :ref:`Stale registrations <cimd-stale-registrations>`).
 
 Because the application is keyed on the URL, distinct clients map to distinct rows and the store is
 bounded by the number of distinct client URLs rather than growing per registration.
@@ -128,7 +130,8 @@ stops choosing ``private_key_jwt`` or the node advertises it. A node that does a
 applies the switch for every node sharing the database, after which the nodes that do not advertise
 it refuse the client as described above, so in a fleet whose nodes disagree, what such a client gets
 depends on which node re-fetches first. Operators should advertise ``private_key_jwt`` consistently
-across nodes. Bounding how long a stale registration is served is tracked in #1873.
+across nodes. ``CIMD_MAX_STALE_SECONDS`` bounds how long a node keeps serving such a client (see
+:ref:`Stale registrations <cimd-stale-registrations>`).
 
 The stored application is provisioned to sign ID Tokens with ``RS256`` whenever OpenID Connect is
 enabled and the server has an ``OIDC_RSA_PRIVATE_KEY``, so a CIMD client can use OpenID Connect
@@ -183,7 +186,8 @@ Settings
     stored is treated as an unknown client — no document is fetched and no application is
     auto-registered. It does not disable URL ``client_id`` values wholesale: an application already
     stored with a URL ``client_id`` (for example one created manually, or persisted while CIMD was
-    enabled) keeps working as an ordinary stored client.
+    enabled) keeps working as an ordinary stored client. With ``CIMD_MAX_STALE_SECONDS`` set, one
+    persisted by CIMD works until its metadata is past that limit, since nothing re-fetches it.
 
 ``CIMD_METADATA_FETCHER`` (default ``"oauth2_provider.authorization_server.cimd.SafeMetadataFetcher"``)
     Import path to the fetcher. Override it to route fetches through an egress proxy or to apply
@@ -217,6 +221,11 @@ Settings
 ``CIMD_METADATA_MIN_AGE_SECONDS`` / ``CIMD_METADATA_MAX_AGE_SECONDS`` (defaults ``300`` / ``86400``)
     Lower and upper bounds on the cache lifetime. The document's ``Cache-Control: max-age`` is honoured
     within these bounds; ``no-store`` / ``no-cache`` use the lower bound; absence uses the upper bound.
+
+``CIMD_MAX_STALE_SECONDS`` (default ``None``)
+    How long an application is still served after its cached metadata expired, while the document
+    cannot be re-fetched. ``None`` means without a limit, and ``0`` refuses the client as soon as a
+    re-fetch does not succeed. See :ref:`Stale registrations <cimd-stale-registrations>`.
 
 ``CIMD_FAILURE_BACKOFF_SECONDS`` (default ``60``)
     After a failed fetch, the same URL is not fetched again for this long. A document refused by the
@@ -343,6 +352,36 @@ Credential changes on refresh
     although §6.3.1 lists a change in "the contents at the jwks_uri" among those a server may act
     on.
 
+.. _cimd-stale-registrations:
+
+Stale registrations
+    When cached metadata expires and the document cannot be re-fetched, the last good registration
+    keeps being served, so that a short outage at the client's host does not lock its users out. By
+    default nothing ends that. The stored redirect URIs then stay in use for as long as the document
+    cannot be re-fetched, and so does the stored key source of a ``private_key_jwt`` client: a key in
+    an inline ``jwks`` that the client replaced after a compromise keeps authenticating, because the
+    document that replaces it never arrives.
+
+    ``CIMD_MAX_STALE_SECONDS`` sets a limit, counted from the moment the metadata expired. Only a
+    successful re-fetch moves that moment, so a document that is gone or no longer valid, a policy
+    refusal, and a re-fetch that was skipped because of the failure backoff, the in-flight cap or
+    ``CIMD_ENABLED = False`` all count alike. Past the limit the client is treated as unknown: it can
+    neither start an authorization request nor authenticate, so it obtains no new tokens, not even by
+    refreshing, and cannot introspect or revoke tokens either. Its stored application and its tokens
+    are left as they are, so access tokens already issued stay valid until they expire. The client is
+    served again as soon as a re-fetch succeeds.
+
+    The limit is about the age of the metadata, not about the length of an outage. A client that
+    nobody has used for longer than the limit is refused on its return if the first re-fetch fails or
+    is skipped, until a later one succeeds. A short limit therefore gives more weight to the
+    in-flight cap: whoever keeps it full, with a flood of distinct slow URLs, locks out every client
+    whose metadata is past the limit. A limit of a day or a week ends the use of old keys while it
+    leaves room for most outages.
+
+    Serving expired metadata is logged at ``INFO`` and a refusal at ``WARNING``, on the
+    ``oauth2_provider.authorization_server.cimd`` logger, so an operator can find clients whose
+    documents are failing before the limit is reached.
+
 Metadata binding
     The document's ``client_id`` must equal the URL it was fetched from, so a document cannot claim to
     be a different client or overwrite another URL's stored application. A URL that collides with a
@@ -354,4 +393,5 @@ Operational notes
     read-replica router should ensure the authorize/token views can write to the default database.
     Serving the last known-good document when a re-fetch fails is a deliberate choice of
     availability over freshness; it does not cache an error response (the draft forbids that),
-    it just avoids locking out a client over a transient blip.
+    it just avoids locking out a client over a transient blip. ``CIMD_MAX_STALE_SECONDS`` limits
+    how long that lasts.

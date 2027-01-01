@@ -1996,9 +1996,9 @@ def _authenticate_with(key):
     return OAuth2Validator().authenticate_client(request), request
 
 
-def _expire_stored_document():
+def _expire_stored_document(seconds_ago=1):
     Application.objects.filter(client_id=CLIENT_URL).update(
-        cimd_expires_at=timezone.now() - timedelta(seconds=1)
+        cimd_expires_at=timezone.now() - timedelta(seconds=seconds_ago)
     )
 
 
@@ -2416,6 +2416,211 @@ def test_deadvertised_stale_private_key_jwt_row_refetch_is_backed_off_per_policy
     cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_GoodFetcher)
     assert OAuth2Validator().authenticate_client_id(CLIENT_URL, _token_request()) is True
     assert _stored_row()["token_endpoint_auth_method"] == Application.TOKEN_AUTH_METHOD_NONE
+
+
+# ---------------------------------------------------------------------------
+# CIMD_MAX_STALE_SECONDS: how long an expired registration is served (#1873)
+# ---------------------------------------------------------------------------
+
+CIMD_LOGGER = "oauth2_provider.authorization_server.cimd"
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_ends_the_use_of_a_key_whose_rotation_never_arrives(
+    cimd_enabled, private_key_jwt_advertised, caplog
+):
+    """A key the client has replaced stops authenticating once the document has been unreachable too long."""
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 3600
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_private_key_jwt_fetcher(SIGNING_KEY))
+    assert _authenticate_with(SIGNING_KEY)[0] is True
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_FailingFetcher)
+
+    # Inside the bound a failing document does not lock the client out.
+    _expire_stored_document(seconds_ago=3500)
+    with caplog.at_level(logging.INFO, logger=CIMD_LOGGER):
+        assert _authenticate_with(SIGNING_KEY)[0] is True
+    assert "is served from metadata that expired at" in caplog.text
+
+    _expire_stored_document(seconds_ago=3700)
+    stored = _stored_row()
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=CIMD_LOGGER):
+        assert _authenticate_with(SIGNING_KEY)[0] is False
+    refusals = [r for r in caplog.records if "CIMD_MAX_STALE_SECONDS" in r.getMessage()]
+    assert refusals and all(r.levelno == logging.WARNING for r in refusals)
+    assert "is served from metadata" not in caplog.text
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is False
+    # Refused, not removed: the row is left as it is.
+    assert _stored_row() == stored
+
+    # The next successful re-fetch brings the client back, with its new key only.
+    cache.clear()
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_private_key_jwt_fetcher(ROTATED_KEY))
+    assert _authenticate_with(ROTATED_KEY)[0] is True
+    assert _authenticate_with(SIGNING_KEY)[0] is False
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_ends_the_use_of_a_public_client(cimd_enabled):
+    """A public client is refused on both legs, since its redirect URIs are as old as its document."""
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 3600
+    resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_FailingFetcher)
+
+    _expire_stored_document(seconds_ago=3500)
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is True
+    assert OAuth2Validator().authenticate_client_id(CLIENT_URL, _token_request()) is True
+
+    _expire_stored_document(seconds_ago=3700)
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is False
+    assert OAuth2Validator().authenticate_client_id(CLIENT_URL, _token_request()) is False
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("reason", ["backoff", "in-flight cap", "CIMD turned off"])
+def test_max_stale_counts_a_refetch_that_was_skipped(cimd_enabled, mocker, reason):
+    """Keeping the server from re-fetching does not extend how long a registration is served."""
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 3600
+    resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    fetch = mocker.spy(_GoodFetcher, "fetch")
+    if reason == "backoff":
+        cache.set(cimd._backoff_cache_key(CLIENT_URL), True, 60)
+    elif reason == "in-flight cap":
+        cimd_enabled.CIMD_MAX_CONCURRENT_FETCHES = 1
+        cimd._get_fetch_semaphore().acquire()
+    else:
+        cimd_enabled.CIMD_ENABLED = False
+
+    try:
+        _expire_stored_document(seconds_ago=3500)
+        assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is True
+        _expire_stored_document(seconds_ago=3700)
+        assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is False
+    finally:
+        if reason == "in-flight cap":
+            cimd._get_fetch_semaphore().release()
+    fetch.assert_not_called()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_zero_refuses_as_soon_as_a_refetch_fails(cimd_enabled):
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 0
+    resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_FailingFetcher)
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is True
+
+    _expire_stored_document()
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is False
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_serves_a_client_whose_metadata_is_never_cached(cimd_enabled):
+    """A re-fetch that succeeded counts, even if the document expires the moment it arrives."""
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    class Fetcher:
+        def fetch(self, client_id):
+            return _document(), 0
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 0
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(Fetcher)
+    for _ in range(3):
+        assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is True
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_uses_a_document_another_request_fetched_meanwhile(cimd_enabled, mocker):
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 3600
+    resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    _expire_stored_document(seconds_ago=3700)
+
+    def refetched_elsewhere(client_id, request):
+        # This request's own re-fetch fails, after another request's succeeded.
+        Application.objects.filter(client_id=CLIENT_URL).update(
+            cimd_expires_at=timezone.now() + timedelta(hours=1),
+            redirect_uris="https://client.example.com/new-callback",
+        )
+
+    mocker.patch.object(cimd, "resolve_cimd_application", side_effect=refetched_elsewhere)
+    request = _token_request()
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, request) is True
+    assert request.client.redirect_uris == "https://client.example.com/new-callback"
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_stale_registration_is_served_without_a_limit_by_default(cimd_enabled):
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    assert cimd_enabled.CIMD_MAX_STALE_SECONDS is None
+    resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_FailingFetcher)
+
+    _expire_stored_document(seconds_ago=10 * 365 * 86400)
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is True
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_ignores_applications_without_expiring_metadata(cimd_enabled, application):
+    """Only a CIMD row with an expiry can be stale."""
+    from oauth2_provider.oauth2_validators import OAuth2Validator
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 0
+    assert OAuth2Validator().validate_client_id(application.client_id, _token_request()) is True
+
+    resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_FailingFetcher)
+    Application.objects.filter(client_id=CLIENT_URL).update(cimd_expires_at=None)
+    assert OAuth2Validator().validate_client_id(CLIENT_URL, _token_request()) is True
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_max_stale_client_cannot_refresh_but_its_access_token_stays_valid(
+    client, cimd_enabled, django_user_model
+):
+    """Tokens already issued are left to expire; the client only gets no new ones."""
+    from oauth2_provider.models import get_access_token_model, get_refresh_token_model
+
+    cimd_enabled.CIMD_MAX_STALE_SECONDS = 3600
+    application = resolve_cimd_application(CLIENT_URL, _oauthlib_request())
+    user = django_user_model.objects.create_user("cimd_stale_user")
+    access_token = get_access_token_model().objects.create(
+        user=user,
+        token="cimd-stale-access-token",
+        application=application,
+        expires=timezone.now() + timedelta(hours=1),
+        scope="read",
+    )
+    get_refresh_token_model().objects.create(
+        user=user, token="cimd-stale-refresh-token", application=application, access_token=access_token
+    )
+    cimd_enabled.CIMD_METADATA_FETCHER = _fetcher(_FailingFetcher)
+    _expire_stored_document(seconds_ago=3700)
+
+    response = post_form(
+        client,
+        reverse("oauth2_provider:token"),
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": "cimd-stale-refresh-token",
+            "client_id": CLIENT_URL,
+        },
+    )
+
+    assert response.status_code == 401, response.content
+    assert response.json()["error"] == "invalid_client"
+    access_token.refresh_from_db()
+    assert access_token.is_valid(["read"])
+    assert get_refresh_token_model().objects.get(token="cimd-stale-refresh-token").revoked is None
 
 
 @pytest.mark.django_db(databases="__all__")

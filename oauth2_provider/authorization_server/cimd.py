@@ -766,13 +766,27 @@ def resolve_cimd_application(client_id: str, request: Request) -> AbstractApplic
             return None
 
 
-def refresh_if_stale(application, request):
+def _is_past_max_stale(application: AbstractApplication) -> bool:
+    """Return whether *application*'s metadata expired more than ``CIMD_MAX_STALE_SECONDS`` ago."""
+    max_stale = oauth2_settings.CIMD_MAX_STALE_SECONDS
+    if max_stale is None or application.cimd_expires_at is None:
+        return False
+    return (timezone.now() - application.cimd_expires_at).total_seconds() > max_stale
+
+
+def refresh_if_stale(application: AbstractApplication, request: Request) -> AbstractApplication | None:
     """Re-fetch a CIMD Application's metadata when its cache has expired.
 
     Returns the refreshed Application, or the original unchanged when it is not
     a CIMD application, is still fresh, or the re-fetch fails. Keeping the last
     good document on failure avoids locking a client out over a transient blip
     (the spec forbids caching an error as the authoritative result).
+
+    The last good document is kept until it expired ``CIMD_MAX_STALE_SECONDS``
+    ago. After that this returns None, and the caller treats the client as
+    unknown until a re-fetch succeeds. A re-fetch that was skipped (failure
+    backoff, in-flight cap, CIMD turned off) counts like one that failed, so
+    keeping the server from fetching does not extend the use of old keys.
     """
     if (
         application.registration_source != application.RegistrationSource.CIMD
@@ -782,7 +796,28 @@ def refresh_if_stale(application, request):
     if timezone.now() <= application.cimd_expires_at:
         return application
     refreshed = resolve_cimd_application(application.client_id, request)
-    return refreshed if refreshed is not None else application
+    if refreshed is not None:
+        return refreshed
+    if _is_past_max_stale(application):
+        # Look again before refusing: another request may have re-fetched the
+        # document since this row was loaded.
+        latest = get_application_model().objects.filter(pk=application.pk).first()
+        if latest is not None and not _is_past_max_stale(latest):
+            return latest
+        log.warning(
+            "CIMD application %r is refused: its metadata expired at %s and was not re-fetched "
+            "within CIMD_MAX_STALE_SECONDS (%s)",
+            application.client_id,
+            application.cimd_expires_at.isoformat(),
+            oauth2_settings.CIMD_MAX_STALE_SECONDS,
+        )
+        return None
+    log.info(
+        "CIMD application %r is served from metadata that expired at %s",
+        application.client_id,
+        application.cimd_expires_at.isoformat(),
+    )
+    return application
 
 
 def is_usable_registration(application: AbstractApplication) -> bool:
